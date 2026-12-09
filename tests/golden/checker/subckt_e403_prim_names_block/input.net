@@ -1,0 +1,28 @@
+# Instance u1 is declared as prim, but gate is a block, not a primitive
+primitive AND a b y
+
+block gate
+  pin a n1
+  pin b n2
+  pin y n3
+  net n1
+  net n2
+  net n3
+  inst g1 prim AND
+  g1.a n1
+  g1.b n2
+  g1.y n3
+end
+
+block main
+  pin a m1
+  pin b m2
+  pin y m3
+  net m1
+  net m2
+  net m3
+  inst u1 prim gate
+  u1.a m1
+  u1.b m2
+  u1.y m3
+end

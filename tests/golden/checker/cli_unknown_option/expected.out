@@ -1,0 +1,7 @@
+usage: netlist-checker [-h] [-c LIST] [-p LIBFILE] [--top NAME] [--flat-nets]
+                       [--lenient-primitives] [-W] [--no-warnings]
+                       [--max-errors N] [-f {text,json}] [-o FILE] [-q]
+                       [--list-codes] [--version]
+                       [FILE]
+netlist-checker: error: unrecognized arguments: --strict
+exit code: 2

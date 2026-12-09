@@ -1,0 +1,34 @@
+# Net w of block leaf is connected only to the external pins a and b of leaf.
+# Instance x of leaf in block mid leaves both pins unconnected, so after
+# flattening the copy of w in main/u/x is connected to nothing.
+primitive res p q
+
+block main
+  net s
+  net t
+  inst r1 prim res
+  r1.p s
+  r1.q t
+  inst u sub mid
+  u.i s
+  u.o t
+end
+
+block mid
+  pin i s
+  pin o t
+  net s
+  net t
+  inst x sub leaf
+  x.a -
+  x.b -
+  inst y sub leaf
+  y.a s
+  y.b t
+end
+
+block leaf
+  pin a w
+  pin b w
+  net w
+end

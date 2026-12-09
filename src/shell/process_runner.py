@@ -2,12 +2,16 @@
 
 Встроенный редактор открывается в общем цикле событий Qt.
 Аргументы передаются списком, без системной командной оболочки.
+Рабочая папка дочерних программ — текущая папка оболочки, поэтому
+относительные пути значат для них то же, что и для пользователя.
 Автор модуля по спецификации: К. Транович.
 """
 
 from __future__ import annotations
 
+import os
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, Signal
@@ -17,6 +21,24 @@ from .settings import Settings
 
 if TYPE_CHECKING:
     from .checker_dialog import CheckerDialog
+
+# Корень репозитория: src/shell/process_runner.py -> parents[2].
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _child_environment() -> QProcessEnvironment:
+    """Вернуть окружение оболочки, в котором находится пакет src.
+
+    "-m src.checker" ищет пакет в текущей папке, а оболочку могли запустить
+    не из корня (cd /tmp && python /путь/main.py). Рабочую папку не меняем:
+    сломались бы относительные пути. Добавляем корень в начало PYTHONPATH.
+    Собранным программам исходники не нужны, окружение остаётся как есть.
+    """
+    environment = QProcessEnvironment.systemEnvironment()
+    if not getattr(sys, "frozen", False):
+        paths = [str(_PROJECT_ROOT), environment.value("PYTHONPATH")]
+        environment.insert("PYTHONPATH", os.pathsep.join(filter(None, paths)))
+    return environment
 
 
 class ProcessRunner(QObject):
@@ -75,11 +97,12 @@ class ProcessRunner(QObject):
             raise ValueError("Путь документа содержит нулевой символ.")
         try:
             command = self._settings.editor_command()
-            args = command[1:] + ([file] if file else [])
-            if command == [sys.executable, "-m", "src.editor"]:
+            if command is None:
                 return self._open_builtin_editor(file)
+            args = command[1:] + ([file] if file else [])
             process = QProcess(self)
             process.setProcessChannelMode(QProcess.ProcessChannelMode.ForwardedChannels)
+            process.setProcessEnvironment(_child_environment())
             process.start(command[0], args)
             started = process.waitForStarted(1500)
             if started:
@@ -174,7 +197,7 @@ class ProcessRunner(QObject):
         self._io_failed = False
         self._active = True
         self._set_dialog_running(True)
-        environment = QProcessEnvironment.systemEnvironment()
+        environment = _child_environment()
         # Python-чекер должен отдавать строки сразу и в известной кодировке.
         # Остальное окружение сохраняется, включая PATH и PYTHONPATH.
         environment.insert("PYTHONIOENCODING", "utf-8:replace")

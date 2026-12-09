@@ -1,0 +1,19 @@
+== open
+документ открыт
+панель «Диагностика»:
+  Ошибок и предупреждений нет.
+== save
+сохранено
+== net
+primitive resistor p1 p2
+
+block main
+  pin a in
+  pin b out
+  net in
+  net out
+  inst r1 prim resistor
+  r1.p2 out
+  r1.p1 in
+end
+exit code: 0

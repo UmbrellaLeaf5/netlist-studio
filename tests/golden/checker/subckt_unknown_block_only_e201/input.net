@@ -1,0 +1,13 @@
+# Instance u1 refers to block adder that is not defined
+block main
+  pin a n1
+  pin b n2
+  pin y n3
+  net n1
+  net n2
+  net n3
+  inst u1 sub adder
+  u1.a n1
+  u1.b n2
+  u1.y n3
+end

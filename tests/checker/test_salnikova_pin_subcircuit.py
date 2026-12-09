@@ -263,6 +263,17 @@ class PinCheckTests(unittest.TestCase):
                 self.assertEqual([(d.code, d.loc.line) for d in ds],
                                  expected)
 
+    def test_30_repeats_in_primitive_are_not_duplicates(self):
+        # Пин указан трижды: две E503 на одной строке различаются
+        # позициями, иначе вышли бы две одинаковые ошибки (контракт
+        # п. 4: дубликаты не выдаются).
+        p = Primitive("R", ["A", "B", "A", "A"], loc(1))
+        ds = PIN.check(model([], [p]))
+        self.assertEqual(codes(ds), ["E503", "E503"])
+        self.assertEqual(len(set(ds)), 2)
+        self.assertIn("позиция 1 и позиция 3", ds[0].message)
+        self.assertIn("позиция 1 и позиция 4", ds[1].message)
+
 
 class SubcircuitCheckTests(unittest.TestCase):
     def test_01_name_and_codes(self):

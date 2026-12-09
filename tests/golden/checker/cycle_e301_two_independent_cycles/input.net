@@ -1,0 +1,18 @@
+# main uses a and c. Cycle 1: a -> b -> a. Cycle 2: c -> c.
+# The cycles share no block, so there are exactly two errors.
+block main
+  inst ua sub a
+  inst uc sub c
+end
+
+block a
+  inst ub sub b
+end
+
+block b
+  inst ua2 sub a
+end
+
+block c
+  inst uc2 sub c
+end

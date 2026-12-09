@@ -1,0 +1,11 @@
+# The last line of the file is 'r1.q n2': block main is never closed.
+primitive R p q
+
+block main
+  pin a n1
+  pin b n2
+  net n1
+  net n2
+  inst r1 prim R
+  r1.p n1
+  r1.q n2

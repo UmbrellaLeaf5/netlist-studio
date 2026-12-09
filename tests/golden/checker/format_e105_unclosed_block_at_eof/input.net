@@ -1,0 +1,12 @@
+# Block leaf is not closed: the file ends before its end line.
+# The parser still keeps leaf, so main finds it (no E201 for b1)
+# and the pin check sees the unconnected pin x inside it (E501).
+block main
+  pin a1 n1
+  net n1
+  inst b1 sub leaf
+  b1.x n1
+end
+
+block leaf
+  pin x -

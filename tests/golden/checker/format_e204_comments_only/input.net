@@ -1,0 +1,7 @@
+# A file of comments and blank lines only: there is no statement in it.
+
+   # an indented comment
+	# a comment after a tab
+    
+# block main
+# end

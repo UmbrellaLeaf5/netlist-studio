@@ -1,0 +1,12 @@
+# Blocks y and x use each other, main uses neither of them.
+# The path has no part from main and starts at x, the least name.
+block main
+end
+
+block y
+  inst to_x sub x
+end
+
+block x
+  inst to_y sub y
+end

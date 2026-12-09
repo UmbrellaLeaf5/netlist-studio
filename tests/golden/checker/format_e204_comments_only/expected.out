@@ -1,0 +1,3 @@
+input.net: error E204 [hierarchy] корневой блок 'main' не найден
+Итого: 1 ошибка, 0 предупреждений
+exit code: 1

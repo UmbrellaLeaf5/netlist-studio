@@ -555,6 +555,31 @@ def test_schematic_restores_explicit_instance_position(canvas):
     assert (instance["pos"], instance["size"]) == ([240, 160], [90, 50])
 
 
+def test_invalid_schematic_values_are_laid_out_automatically(canvas):
+    """Неверные значения в правильном JSON схематика не мешают загрузке:
+    такие объекты раскладываются автоматически, как отсутствующие.
+    """
+    widget, _, _ = canvas
+    damaged = {
+        "version": 1,
+        "blocks": {
+            "main": {
+                "frame": "oops",
+                "pins": {"input": {"side": "middle", "offset": "x"}},
+                "instances": {"r1": {"pos": [240, "x"], "size": None,
+                                     "pins": {"p1": "left"}}},
+                "nets": {"n1": {"segments": [[1, 2]], "junctions": 3}},
+            }
+        },
+    }
+    widget.load_draft(raw(SCHEME), None)
+    expected = widget.schematic()["blocks"]["main"]
+
+    widget.load_draft(raw(SCHEME), damaged)
+
+    assert widget.schematic()["blocks"]["main"] == expected
+
+
 @pytest.mark.parametrize(
     ("body", "code"),
     [

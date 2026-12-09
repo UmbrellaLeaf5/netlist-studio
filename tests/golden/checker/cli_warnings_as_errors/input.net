@@ -1,0 +1,11 @@
+# Warning W604 only: net tap is connected to pin r1.q only
+primitive res p q
+
+block main
+  pin a n1
+  net n1
+  net tap
+  inst r1 prim res
+  r1.p n1
+  r1.q tap
+end

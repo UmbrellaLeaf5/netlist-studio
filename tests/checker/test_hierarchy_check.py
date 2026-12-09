@@ -96,6 +96,74 @@ class HierarchyCheckTest(unittest.TestCase):
         self.assertEqual([(diag.code, diag.block, diag.loc.line) for diag in result],
                          [("W206", "unused", 5)])
 
+    def test_missing_block_text_names_instance(self):
+        # Текст как в примере вывода п. 6.3.
+        main = FakeBlock("main")
+        edge = HierEdge("main", "x1", "block7", loc(30))
+        view = FakeView([main])
+
+        result = hierarchy_check.check(
+            view, walker=walker([edge], {"main"}), index=index({"main": [main]})
+        )
+
+        self.assertEqual(result[0].format(), "test.net:30: error E201 [hierarchy] "
+                         "инстанс 'x1' ссылается на несуществующий блок 'block7'")
+
+    def test_wrong_kind_is_left_to_subcircuit_check(self):
+        # sub на примитив и prim на блок — это E403, наборы проверок не пересекаются.
+        primitive = FakePrimitive("D")
+        leaf = FakeBlock("leaf")
+        main = FakeBlock("main", instance_list=[
+            FakeInstance("x", "sub", "D", loc(3)), FakeInstance("y", "prim", "leaf", loc(4)),
+        ])
+        view = FakeView([main, leaf], [primitive])
+        graph = walker(missing=[HierEdge("main", "x", "D", loc(3))],
+                       reachable={"main", "leaf"})
+
+        result = hierarchy_check.check(
+            view, walker=graph,
+            index=index({"main": [main], "leaf": [leaf]}, {"D": [primitive]}),
+        )
+
+        self.assertEqual(result, [])
+
+    def test_missing_block_in_repeated_definition(self):
+        # walker видит только первое определение leaf, второе проверяется отдельно.
+        main = FakeBlock("main", loc(1))
+        leaf = FakeBlock("leaf", loc(5))
+        duplicate = FakeBlock("leaf", loc(8), instance_list=[
+            FakeInstance("g", "sub", "ghost", loc(9)), FakeInstance("s", "sub", "leaf", loc(10)),
+        ])
+        view = FakeView([main, leaf, duplicate])
+
+        result = hierarchy_check.check(
+            view, walker=walker(reachable={"main", "leaf"}),
+            index=index({"main": [main], "leaf": [leaf, duplicate]}),
+        )
+
+        self.assertEqual([(diag.code, diag.loc.line, diag.obj) for diag in result],
+                         [("E203", 8, "leaf"), ("E201", 9, "g")])
+
+    def test_accepts_other_keywords(self):
+        main = FakeBlock("main")
+
+        self.assertEqual(
+            hierarchy_check.check(FakeView([main]), walker=walker(reachable={"main"}),
+                                  index=index({"main": [main]}), flat=True),
+            [],
+        )
+
+    def test_codes_match_section_7(self):
+        self.assertEqual(hierarchy_check.CODES, {
+            "E201": "подсхема ссылается на несуществующий блок (неполнота иерархии)",
+            "E202": "примитив не объявлен (не входит в разрешённый набор)",
+            "W202": "примитив не объявлен (при --lenient-primitives)",
+            "E203": "повторное определение блока",
+            "E204": "нет корневого блока",
+            "E205": "повторное объявление примитива",
+            "W206": "блок недостижим из корневого",
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

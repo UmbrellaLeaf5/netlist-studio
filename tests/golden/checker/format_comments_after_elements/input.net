@@ -1,0 +1,12 @@
+# A comment after the elements of every kind of line (section 1.1).
+# Text after "#" is not read, even if it looks like a statement.
+primitive res a b   # primitive res x y z
+block main          # block other
+  pin in n1         # external pin
+  pin out n2# no blank before the hash
+  net n1            # net n3
+  net n2            #
+  inst r1 prim res  # inst r2 prim res
+  r1.a n1           # r1.c n1
+  r1.b n2           ## two hashes
+end                 # end end

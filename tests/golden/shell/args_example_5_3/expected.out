@@ -1,0 +1,9 @@
+"design.net"
+"--checks"
+"hierarchy,pin"
+"--primitives"
+"lib.net"
+"--format"
+"text"
+"-W"
+exit code: 0

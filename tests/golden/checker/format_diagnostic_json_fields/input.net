@@ -1,0 +1,12 @@
+# Three messages cover every field form of Diagnostic.to_dict().
+primitive res a b
+primitive res a b   # E205: error outside blocks, block is null
+block main
+  pin a1 -          # E501: error with every field set
+  pin a2 n2
+  net n1
+  net n2            # W604: warning, n2 has one pin only
+  inst r1 prim res
+  r1.a n1
+  r1.b n1
+end

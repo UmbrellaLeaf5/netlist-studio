@@ -1,0 +1,3 @@
+# Library of primitives for -p.
+primitive R p q
+primitive C a b

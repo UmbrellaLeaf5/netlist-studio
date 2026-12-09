@@ -62,6 +62,44 @@ class SyntaxCheckTest(unittest.TestCase):
                 result = SyntaxCheck().check_lines(lines)
                 self.assertEqual([diag.code for diag in result], codes)
 
+    def test_bad_block_line_still_opens_block(self):
+        # Одна ошибка на строке block, без E104 на каждой строке блока и E106 на end.
+        cases = [
+            (["block 7main", "net n", "end"], ["E102"]),
+            (["block end", "net n", "end"], ["E107"]),
+            (["block main # блок", "net n", "end"], ["E108"]),
+            (["block", "net n", "end"], ["E103"]),
+            (["block 7main", "net n"], ["E102"]),
+        ]
+        for lines, codes in cases:
+            with self.subTest(lines=lines):
+                result = SyntaxCheck().check_lines(lines)
+                self.assertEqual([diag.code for diag in result], codes)
+
+    def test_bad_line_does_not_close_block(self):
+        # Парсер пропускает "end main", поэтому блок остаётся открытым.
+        result = SyntaxCheck().check_lines(["block a", "end a", "block b", "end"])
+        self.assertEqual([(diag.code, diag.loc.line) for diag in result],
+                         [("E103", 2), ("E105", 3)])
+
+    def test_unclosed_block_error_is_ordered_by_line(self):
+        result = SyntaxCheck().check_lines(["block main", "net 7n"])
+        self.assertEqual([(diag.code, diag.loc.line) for diag in result],
+                         [("E105", 1), ("E102", 2)])
+
+    def test_codes_match_section_7(self):
+        self.assertEqual(syntax_check.CODES, {
+            "E101": "нераспознанный тип строки",
+            "E102": "некорректный идентификатор",
+            "E103": "неверное число элементов строки",
+            "E104": "строка блока (pin/net/inst/INST.PIN) вне блока",
+            "E105": "block внутри незакрытого блока / блок не закрыт к концу файла",
+            "E106": "end без открытого блока",
+            "E107": "зарезервированное слово вместо идентификатора",
+            "E108": "недопустимый (не-ASCII) символ",
+            "E109": "primitive внутри блока",
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

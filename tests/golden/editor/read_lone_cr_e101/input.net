@@ -1,0 +1,7 @@
+primitive resistor p1 p2
+block mainpin a n1
+net n1
+inst r1 prim resistor
+r1.p1 n1
+r1.p2 -
+end

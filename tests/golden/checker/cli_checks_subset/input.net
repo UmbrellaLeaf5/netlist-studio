@@ -1,0 +1,9 @@
+# Errors of three checks: E501 (pin), E603 (net), E201 (hierarchy)
+block main
+  pin a -
+  pin b n1
+  net n1
+  net spare
+  inst u1 sub nosuch
+  u1.x n1
+end

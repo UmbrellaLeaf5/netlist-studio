@@ -7,8 +7,10 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass, field, fields
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -110,6 +112,18 @@ def _restored_value(name: str, raw: Any, default: Any) -> Any:
     return raw
 
 
+def _default_checker_command() -> list[str]:
+    """Вернуть команду чекера без настройки paths/checker.
+
+    В собранной PyInstaller версии sys.executable — сама оболочка, а не
+    Python, и "-m" не сработает. Тогда запускается соседний netlist-checker.
+    """
+    if getattr(sys, "frozen", False):
+        suffix = ".exe" if os.name == "nt" else ""
+        return [str(Path(sys.executable).parent / f"netlist-checker{suffix}")]
+    return [sys.executable, "-m", "src.checker"]
+
+
 class Settings:
     """Хранить настройки через QSettings("Netlist", "Shell").
 
@@ -179,23 +193,24 @@ class Settings:
             self.set(f"checker/{item.name}", value)
         self.sync()
 
-    def editor_command(self) -> list[str]:
-        """Вернуть новый список программы и начальных аргументов редактора.
+    def editor_command(self) -> list[str] | None:
+        """Вернуть команду внешнего редактора или None для встроенного.
 
-        По умолчанию это [sys.executable, "-m", "src.editor"].
-        Файл документа добавляет ProcessRunner. Ошибочная настройка
-        paths/editor вызывает ValueError, но программа не запускается.
+        Файл документа добавляет ProcessRunner. Некорректное значение
+        paths/editor вызывает ValueError.
         """
         return self._command("editor")
 
     def checker_command(self) -> list[str]:
         """Вернуть новый список программы и начальных аргументов чекера.
 
-        По умолчанию это [sys.executable, "-m", "src.checker"].
+        Ключ paths/checker имеет приоритет. Без него из исходников это
+        [sys.executable, "-m", "src.checker"], а в собранной версии —
+        [<папка sys.executable>/netlist-checker] (.exe в Windows).
         Файл и параметры проверки добавляет ProcessRunner. Ошибочная
         настройка paths/checker вызывает ValueError.
         """
-        return self._command("checker")
+        return self._command("checker") or _default_checker_command()
 
     def sync(self) -> None:
         """Записать изменения; при ошибке хранилища поднять OSError.
@@ -212,7 +227,7 @@ class Settings:
                 f"{self._store.fileName()} ({status.name})."
             )
 
-    def _command(self, name: str) -> list[str]:
+    def _command(self, name: str) -> list[str] | None:
         """Не интерпретировать команду как строку системной оболочки.
 
         Каждый аргумент хранится отдельно, поэтому пути с пробелами
@@ -220,7 +235,7 @@ class Settings:
         """
         value = self.get(f"paths/{name}")
         if value is None:
-            return [sys.executable, "-m", f"src.{name}"]
+            return None
         # INI может вернуть список из одного аргумента как строку.
         # Считаем её одним путём, а не строкой для shell-разбора.
         if isinstance(value, str):

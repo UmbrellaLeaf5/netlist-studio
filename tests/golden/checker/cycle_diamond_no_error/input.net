@@ -1,0 +1,18 @@
+# main -> left -> cell and main -> right -> cell (twice).
+# A block reused on several paths is not a cycle.
+block main
+  inst u1 sub left
+  inst u2 sub right
+end
+
+block left
+  inst c1 sub cell
+end
+
+block right
+  inst c1 sub cell
+  inst c2 sub cell
+end
+
+block cell
+end

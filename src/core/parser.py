@@ -92,7 +92,7 @@ class NetlistParser:
         self._check = syntax.SyntaxCheck() if syntax_check is None else syntax_check
 
     def parse(self, text: str, filename: str | None = None) -> ParseResult:
-        lines = text.splitlines()
+        lines = self._lines(text)
         diagnostics = list(self._check.check_lines(lines, filename))
         errors: dict[int | None, list[Diagnostic]] = {}
         for diag in diagnostics:
@@ -145,7 +145,7 @@ class NetlistParser:
         Для них используется E101 (нераспознанный тип строки в библиотеке).
         Это не требует нового параметра library_mode у SyntaxCheck.
         """
-        lines = text.splitlines()
+        lines = self._lines(text)
         filtered: list[str] = []
         forbidden: list[Diagnostic] = []
         for number, line in enumerate(lines, 1):
@@ -165,6 +165,18 @@ class NetlistParser:
             d.loc.line is None, d.loc.line if d.loc.line is not None else 0
         ))
         return result
+
+    @staticmethod
+    def _lines(text: str) -> list[str]:
+        """Физические строки: конец строки только LF или CRLF (п. 1.1).
+
+        str.splitlines() режет ещё по \\f, \\v, \\x85, U+2028 и одиночному
+        CR: номера строк сдвигаются, а символ пропадает мимо SyntaxCheck.
+        """
+        lines = text.split("\n")
+        if lines[-1] == "":
+            lines.pop()
+        return [line.removesuffix("\r") for line in lines]
 
     @staticmethod
     def _net(value: str) -> str | None:

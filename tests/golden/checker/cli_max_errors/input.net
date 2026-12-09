@@ -1,0 +1,6 @@
+# Three unconnected nets: three E603
+block main
+  net n1
+  net n2
+  net n3
+end

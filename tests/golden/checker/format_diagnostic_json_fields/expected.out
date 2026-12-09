@@ -1,0 +1,44 @@
+{
+  "file": "input.net",
+  "errors": 2,
+  "warnings": 1,
+  "diagnostics": [
+    {
+      "code": "E205",
+      "severity": "error",
+      "check": "hierarchy",
+      "message": "повторное определение примитива 'res'",
+      "loc": {
+        "file": "input.net",
+        "line": 3
+      },
+      "block": null,
+      "obj": "res"
+    },
+    {
+      "code": "E501",
+      "severity": "error",
+      "check": "pin",
+      "message": "внешний пин 'a1' блока 'main' не подключён",
+      "loc": {
+        "file": "input.net",
+        "line": 5
+      },
+      "block": "main",
+      "obj": "a1"
+    },
+    {
+      "code": "W604",
+      "severity": "warning",
+      "check": "net",
+      "message": "цепь 'n2' блока 'main' подключена только к одному пину ('a2')",
+      "loc": {
+        "file": "input.net",
+        "line": 8
+      },
+      "block": "main",
+      "obj": "n2"
+    }
+  ]
+}
+exit code: 1

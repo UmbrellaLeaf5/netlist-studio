@@ -1,0 +1,9 @@
+input.net:8: error E601 [net] цепь 'n2' не объявлена в блоке 'main' (пин 'b')
+input.net:10: error E103 [syntax] неверное число элементов строки
+input.net:13: error E601 [net] цепь 'n2' не объявлена в блоке 'main' (пин 'r1.q')
+input.net:14: error E401 [subckt] у инстанса 'r2' (R) нет пина 'q' из определения
+input.net:16: error E102 [syntax] некорректный идентификатор '4n'
+input.net:17: error E101 [syntax] нераспознанный тип строки
+input.net:18: error E109 [syntax] primitive внутри блока
+Итого: 7 ошибок, 0 предупреждений
+exit code: 1

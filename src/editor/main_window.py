@@ -535,7 +535,10 @@ class EditorMainWindow(QMainWindow):
         self._suppress_dirty = True
         try:
             self.canvas.load_draft(result.parse.raw, result.schematic)
-            diagnostics = self.canvas.commit()
+            # Предупреждения проверки иерархии (W206 и др.) показываются
+            # вместе с предупреждениями файла, а не теряются.
+            diagnostics = list(result.parse.diagnostics)
+            diagnostics += self.canvas.commit()
         finally:
             self._suppress_dirty = False
         errors = [
@@ -561,7 +564,6 @@ class EditorMainWindow(QMainWindow):
         history_loaded = self.undo_stack.load(
             history_path(path), file_sha256(path)
         )
-        diagnostics = list(result.parse.diagnostics)
         if not history_loaded and os.path.exists(history_path(path)):
             diagnostics.append(Diagnostic(
                 code="W702",
@@ -995,10 +997,13 @@ class EditorMainWindow(QMainWindow):
         if not self._maybe_save():
             event.ignore()
             return
-        try:
-            self.autosave.flush()
-        except Exception:
-            pass
+        # У нового документа нет пути: автосохранению некуда писать,
+        # и flush сообщил бы о дефекте (п. 3.3).
+        if self.fm.current_path is not None:
+            try:
+                self.autosave.flush()
+            except Exception:
+                pass
         try:
             self.fm.close()
         except FileAccessError:

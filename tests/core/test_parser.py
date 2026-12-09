@@ -357,6 +357,29 @@ class ParseRecordsTest(ParserTestCase):
         crlf = self.parse("\r\n".join(lines) + "\r\n")
         self.assertEqual(crlf.raw, lf.raw)
 
+    def test_crlf_lines_reach_syntax_check_without_cr(self):
+        """При CRLF строки уходят в check_lines уже без '\\r' (иначе там будет E101)."""
+        self.parse("block main\r\n  net n\r\nend\r\n")
+        self.assertEqual(self.check.calls,
+                         [(["block main", "  net n", "end"], FILE)])
+
+    def test_only_lf_ends_a_line(self):
+        """Строку заканчивает только LF: \\f, \\v, U+0085, U+2028 и CR её не рвут."""
+        # п. 1.1: конец строки LF или CRLF. Иначе номера строк сдвигаются,
+        # а не-ASCII символ из комментария пропадает вместо ошибки E108.
+        lines = [
+            "block main",      # 1
+            "net a\fb",        # 2
+            "net c\vd",        # 3
+            "# \x85 \u2028",   # 4
+            "net e\rf",        # 5
+            "net g",           # 6
+            "end",             # 7
+        ]
+        result = self.parse(text(*lines))
+        self.assertEqual(self.check.calls, [(lines, FILE)])
+        self.assertIn(RawNet("g", at(6)), result.raw.blocks[0].nets)
+
     def test_last_line_without_newline_is_parsed(self):
         """Последняя строка без перевода строки тоже разбирается."""
         result = self.parse("block main\nnet n\nend")
@@ -480,6 +503,11 @@ class ParseLibraryTest(ParserTestCase):
         self.assertEqual(result.raw.blocks, [])
         self.assertEqual(result.diagnostics, [])
         self.assertTrue(result.ok)
+
+    def test_library_lines_split_only_by_lf(self):
+        """В библиотеке строки делятся так же, как в parse: U+2028 строку не рвёт."""
+        result = self.parse_library(text("# \u2028", "primitive r a"))
+        self.assertEqual(result.raw.primitives, [RawPrimitive("r", ["a"], at(2))])
 
     def test_filename_in_library_records(self):
         """Имя файла библиотеки попадает в source_file и loc примитивов."""

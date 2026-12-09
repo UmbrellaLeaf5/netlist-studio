@@ -1,0 +1,27 @@
+== open
+документ открыт
+панель «Диагностика»:
+  Ошибок и предупреждений нет.
+== add-inst main r2 prim resistor
+изменения приняты
+== autosave
+автосохранение: записан input.net
+== net
+primitive resistor p1 p2
+
+block main
+  pin a n1
+  net n1
+  inst r1 prim resistor
+  r1.p1 n1
+  r1.p2 -
+  inst r2 prim resistor
+  r2.p1 -
+  r2.p2 -
+end
+== files
+input.net
+input.net.lock
+state/document.history.json
+state/document.sch.json
+exit code: 0

@@ -1,0 +1,16 @@
+# Pin g1.a of instance g1 is listed twice
+primitive AND a b y
+
+block main
+  pin a n1
+  pin b n2
+  pin y n3
+  net n1
+  net n2
+  net n3
+  inst g1 prim AND
+  g1.a n1
+  g1.b n2
+  g1.y n3
+  g1.a n2
+end

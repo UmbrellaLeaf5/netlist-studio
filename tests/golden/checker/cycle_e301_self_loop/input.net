@@ -1,0 +1,9 @@
+# main -> leaf -> leaf: the shortest possible cycle, a block that
+# includes itself. E301 points to the 'inst again' line.
+block main
+  inst u1 sub leaf
+end
+
+block leaf
+  inst again sub leaf
+end

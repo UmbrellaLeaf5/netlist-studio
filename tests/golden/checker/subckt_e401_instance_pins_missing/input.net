@@ -1,0 +1,22 @@
+# Instance u1 of block gate mentions only pin a
+primitive AND a b y
+
+block gate
+  pin a n1
+  pin b n2
+  pin y n3
+  net n1
+  net n2
+  net n3
+  inst g1 prim AND
+  g1.a n1
+  g1.b n2
+  g1.y n3
+end
+
+block main
+  pin x m1
+  net m1
+  inst u1 sub gate
+  u1.a m1
+end

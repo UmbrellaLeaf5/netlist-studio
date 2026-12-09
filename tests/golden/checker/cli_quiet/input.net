@@ -1,0 +1,12 @@
+# One error (E603, net spare) and one warning (W604, net tap)
+primitive res p q
+
+block main
+  pin a n1
+  net n1
+  net tap
+  net spare
+  inst r1 prim res
+  r1.p n1
+  r1.q tap
+end

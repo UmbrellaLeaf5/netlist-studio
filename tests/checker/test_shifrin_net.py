@@ -69,6 +69,19 @@ class NetCheckTest(unittest.TestCase):
                     for part in (f"{top}/{d.obj}", "'n'", "'B'"):
                         self.assertIn(part, d.message)
 
+    def test_flat_nets_message_agrees_with_number_of_pins(self):
+        for pins, words in [([pin("a", "n", 3)], "не подключён пин 'x.a'"),
+                            ([pin("a", "n", 3), pin("b", "n", 4)],
+                             "не подключены пины 'x.a', 'x.b'")]:
+            with self.subTest(words=words):
+                child = block("B", pins)
+                index = Mock()
+                index.nets.side_effect = lambda b: {"n": [Row(loc=loc(1))]} if b is child else {}
+                view = Row(blocks=lambda: [block("main", instances=[inst("x", "B")]), child])
+                [d] = [d for d in nc.check(view, CheckOptions(flat_nets=True), index)
+                       if d.code == "W605"]
+                self.assertTrue(d.message.endswith(f"снаружи {words}"), d.message)
+
     @patch.object(nc, "ModelIndex", autospec=True)
     def test_empty_and_default_index(self, constructor):
         view = Row(blocks=lambda: [])

@@ -1,0 +1,17 @@
+# main -> a -> b -> c -> a. The cycle is entered at a, so the path
+# starts at main, goes round once and ends at a again.
+block main
+  inst ua sub a
+end
+
+block a
+  inst ub sub b
+end
+
+block b
+  inst uc sub c
+end
+
+block c
+  inst back sub a
+end

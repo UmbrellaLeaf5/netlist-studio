@@ -5,14 +5,15 @@
 ProcessRunner), Н. Акрамовым (FileManager) и авторами проверок, см.
 interfaces.md, п. 4.9 и п. 6.3.
 
-Запуск: `python -m src.checker FILE [опции]` (список опций — в
-build_arg_parser и в `--help`).
+Запуск: `python -m src.checker FILE [опции]` или собранный PyInstaller-ом
+`netlist-checker FILE [опции]` (список опций — в build_arg_parser и в
+`--help`). Вывод от способа запуска не зависит, см. PROG и _utf8_output.
 
 Как работает `run`
 ------------------
 1. Читает файл нетлиста и, если задана `--primitives`, библиотеку
    примитивов через `file_manager.read_text`. Файл не читается —
-   сообщение в `err` и код 3.
+   сообщение с именем файла в `err` и код 3.
 2. Строит черновик `checker_parser.load(...)`. Синтаксические ошибки
    (и ошибки библиотеки) попадают в отчёт, если включена проверка
    `syntax`, но остальные проверки не останавливают: те работают по
@@ -32,6 +33,8 @@ build_arg_parser и в `--help`).
 from __future__ import annotations
 
 import argparse
+import codecs
+import errno
 import io
 import json
 import sys
@@ -66,7 +69,21 @@ CHECKS: dict[str, ModuleType] = {
 
 EXIT_OK, EXIT_ERRORS, EXIT_USAGE, EXIT_IO = 0, 1, 2, 3
 
-PROG = "python -m src.checker"
+# Имя программы в usage, --version и сообщениях об ошибках. Задано явно:
+# argparse берёт его из sys.argv[0], а это `__main__.py` при запуске
+# через -m и `netlist-checker.exe` у сборки в Windows. Вывод должен быть
+# одинаковым при любом запуске, иначе собранный чекер не пройдёт те же
+# эталонные тесты (tests/golden).
+PROG = "netlist-checker"
+
+# Причины частых ошибок ввода-вывода. Текст ОС (`[Errno 2] No such file
+# or directory`) в Windows и Linux разный и не по-русски, поэтому для
+# этих случаев сообщение своё. Остальные выводятся текстом ОС.
+_IO_REASONS: dict[int, str] = {
+    errno.ENOENT: "нет такого файла или каталога",
+    errno.EACCES: "нет доступа",
+    errno.EISDIR: "это каталог",
+}
 
 
 # Аргументы командной строки
@@ -157,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
     SystemExit превращается в код возврата, чтобы main() можно было
     звать из тестов.
     """
+    _utf8_output()
     parser = build_arg_parser()
     try:
         args = parser.parse_args(argv)
@@ -184,12 +202,18 @@ def run(args: argparse.Namespace, out: TextIO | None = None,
         err.write(f"{PROG}: ошибка: не указан входной файл FILE\n")
         return EXIT_USAGE
 
+    # FileAccessError — наследник OSError. Имя файла в нём не
+    # сохраняется, поэтому `reading` помнит, какой файл читаем.
+    reading = args.file
     try:
-        text = file_manager.read_text(args.file)
-        lib_text = (file_manager.read_text(args.primitives)
-                    if args.primitives else None)
-    except OSError as exc:  # FileAccessError — наследник OSError
-        err.write(f"{PROG}: ошибка: {exc}\n")
+        text = file_manager.read_text(reading)
+        lib_text = None
+        if args.primitives:
+            reading = args.primitives
+            lib_text = file_manager.read_text(reading)
+    except OSError as exc:
+        err.write(f"{PROG}: ошибка: не удалось прочитать файл "
+                  f"'{reading}': {_io_reason(exc)}\n")
         return EXIT_IO
 
     loaded = checker_parser.load(text, args.file, lib_text, args.primitives)
@@ -212,7 +236,9 @@ def run(args: argparse.Namespace, out: TextIO | None = None,
         else:
             out.write(buffer.getvalue())
     except OSError as exc:
-        err.write(f"{PROG}: ошибка: не удалось записать отчёт: {exc}\n")
+        where = f" в файл '{args.output}'" if args.output else ""
+        err.write(f"{PROG}: ошибка: не удалось записать отчёт{where}: "
+                  f"{_io_reason(exc)}\n")
         return EXIT_IO
 
     errors, warnings = _count(diags)
@@ -290,15 +316,38 @@ def _plural(n: int, one: str, few: str, many: str) -> str:
 
 
 def _codes_table() -> str:
-    """Таблица для --list-codes: код, проверка, описание."""
-    rows = sorted((code, name, text)
+    """Таблица для --list-codes: код, проверка, описание.
+
+    Порядок как в разделе 7: по номеру кода, так что W202 стоит рядом
+    с E202, а W604 — среди кодов проверки net, а не в конце таблицы.
+    """
+    rows = sorted((code[1:], code, name, text)
                   for name, module in CHECKS.items()
                   for code, text in module.CODES.items())
     return "".join(f"{code:<6} {name:<10} {text}\n"
-                   for code, name, text in rows)
+                   for _, code, name, text in rows)
 
 
 # Мелочи
+def _utf8_output() -> None:
+    """Перевести sys.stdout и sys.stderr в UTF-8, как и отчёт `-o FILE`.
+
+    Иначе кодировку вывода в канал или файл задаёт локаль ОС (в Windows
+    cp1251 или cp1252), и русский текст отчёта искажается или обрывается
+    на UnicodeEncodeError. Собранный чекер не должен зависеть от
+    PYTHONIOENCODING. Подменённые потоки (StringIO в тестах) не трогаем.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper) and \
+                codecs.lookup(stream.encoding).name != "utf-8":
+            stream.reconfigure(encoding="utf-8", errors=stream.errors)
+
+
+def _io_reason(exc: OSError) -> str:
+    """Причина ошибки ввода-вывода для сообщения, см. _IO_REASONS."""
+    return _IO_REASONS.get(exc.errno, exc.strerror or str(exc))
+
+
 def _count(diags: list[Diagnostic]) -> tuple[int, int]:
     """(число ошибок, число предупреждений)."""
     errors = sum(d.severity is Severity.ERROR for d in diags)
@@ -319,10 +368,18 @@ def _sorted(diags: list[Diagnostic], filename: str) -> list[Diagnostic]:
 
 def _cut_after_errors(diags: list[Diagnostic],
                       limit: int) -> list[Diagnostic]:
-    """Обрезать список сразу после `limit`-й ошибки."""
+    """Обрезать список после `limit`-й ошибки.
+
+    Предупреждения сразу за ней на той же строке (W504 к E502) остаются:
+    они уточняют уже выведенную ошибку и в лимит не входят. Так же
+    режет и PinCheck, иначе CLI выбросил бы то, что проверка оставила.
+    """
     errors = 0
     for i, diag in enumerate(diags):
         if errors >= limit:
+            if i and diag.severity is Severity.WARNING and \
+                    diag.loc == diags[i - 1].loc:
+                continue
             return diags[:i]
         if diag.severity is Severity.ERROR:
             errors += 1

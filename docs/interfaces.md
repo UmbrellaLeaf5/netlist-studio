@@ -1377,22 +1377,22 @@ class Settings:
     def set(self, key: str, value: Any) -> None
     def checker_dialog_state(self) -> CheckerDialogState
     def save_checker_dialog_state(self, state: CheckerDialogState) -> None
-    def editor_command(self) -> list[str]
+    def editor_command(self) -> list[str] | None
     def checker_command(self) -> list[str]
     def sync(self) -> None
 ```
 
-- `editor_command()` и `checker_command()` возвращают префикс команды запуска. По умолчанию
-  `[sys.executable, "-m", "src.editor"]` и `[sys.executable, "-m", "src.checker"]`.
-  Их можно переопределить ключами `paths/editor` и `paths/checker`, например для собранного exe.
+- `editor_command()` возвращает команду из `paths/editor` либо `None` для встроенного редактора.
+- `checker_command()` возвращает команду из `paths/checker`, а без настройки —
+  `[sys.executable, "-m", "src.checker"]` из исходников или путь к соседнему исполняемому чекеру в сборке.
 - Конструктор принимает `QSettings`, чтобы в тестах подставлять временный ini-файл.
 
 ### 5.2. ProcessRunner — `src/shell/process_runner.py`
 
 Автор: **К. Транович**. Согласовано: К. Транович, А. Пронин (аргументы редактора), М. Шифрин (аргументы чекера).
 
-Запускает редактор и чекер как отдельные процессы. Ведёт диалог запуска чекера и передаёт
-ему вывод.
+Открывает встроенный редактор или запускает настроенный внешний. Ведёт диалог запуска чекера,
+запускает его отдельным процессом и передаёт вывод в диалог.
 
 ```python
 class ProcessRunner(QObject):

@@ -1,0 +1,11 @@
+block main
+  inst x sub a
+end
+
+block a
+  inst y sub b
+end
+
+block b
+  inst z sub a
+end

@@ -1,0 +1,2 @@
+{"input_file": "design.net", "checks": ["pin"],
+ "extra_args": "--output \"report file.txt\" -q"}

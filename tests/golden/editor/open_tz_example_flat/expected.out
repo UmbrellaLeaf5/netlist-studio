@@ -1,0 +1,29 @@
+== open
+документ открыт
+панель «Диагностика»:
+  Ошибок и предупреждений нет.
+== save
+сохранено
+== net
+primitive transistor1 p1 p2 p3
+
+block main
+  pin a1 n1
+  pin a2 n2
+  pin a3 n4
+  pin a4 n5
+  net n1
+  net n2
+  net n3
+  net n4
+  net n5
+  inst t1 prim transistor1
+  t1.p1 n1
+  t1.p2 n3
+  t1.p3 n4
+  inst t2 prim transistor1
+  t2.p1 n3
+  t2.p2 n2
+  t2.p3 n5
+end
+exit code: 0

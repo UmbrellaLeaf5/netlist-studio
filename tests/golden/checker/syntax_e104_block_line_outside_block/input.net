@@ -1,0 +1,13 @@
+# 'net n0' stands outside of any block.
+primitive R p q
+net n0
+
+block main
+  pin a n1
+  pin b n2
+  net n1
+  net n2
+  inst r1 prim R
+  r1.p n1
+  r1.q n2
+end
