@@ -1,0 +1,13 @@
+# 'wire' is not a line kind of the format (only pin/net/inst/INST.PIN).
+primitive R p q
+
+block main
+  pin a n1
+  pin b n2
+  net n1
+  net n2
+  inst r1 prim R
+  r1.p n1
+  r1.q n2
+  wire n1 n2
+end

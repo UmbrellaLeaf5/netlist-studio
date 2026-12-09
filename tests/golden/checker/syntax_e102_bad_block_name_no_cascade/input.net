@@ -1,0 +1,21 @@
+# The second block has a bad name. Its lines are still inside a block,
+# so they must not be reported as lines outside a block.
+primitive R p q
+
+block main
+  pin a n1
+  pin b n2
+  net n1
+  net n2
+  inst r1 prim R
+  r1.p n1
+  r1.q n2
+end
+
+block 2stage
+  pin x n
+  net n
+  inst r9 prim R
+  r9.p n
+  r9.q n
+end

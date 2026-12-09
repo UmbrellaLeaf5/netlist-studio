@@ -312,11 +312,12 @@ def _dangling(parent: BlockView, inst: InstanceView, child: str,
               net: str, pins: list[str], path: str) -> Diagnostic:
     """W605 на строке `inst` в блоке-родителе."""
     names = ", ".join(f"'{inst.name}.{p}'" for p in pins)
+    unconnected = (f"не подключён пин {names}" if len(pins) == 1
+                   else f"не подключены пины {names}")
     return _diag(
         "W605", Severity.WARNING,
         f"цепь '{net}' блока '{child}' после раскрытия иерархии не "
-        f"подключена в экземпляре '{path}': снаружи не подключены "
-        f"пины {names}",
+        f"подключена в экземпляре '{path}': снаружи {unconnected}",
         inst.loc, parent.name, inst.name)
 
 

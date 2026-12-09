@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Callable, Iterable
@@ -67,6 +68,7 @@ ELEMENT_MIME = "application/x-netlist-element"
 GRID = 20.0
 DEFAULT_SIZE = (170.0, 110.0)
 EXTERNAL_PIN_SIZE = (76.0, 30.0)
+SIDES = ("left", "right", "top", "bottom")
 
 
 class Tool(Enum):
@@ -558,6 +560,91 @@ def instance_snapshot(
     }
 
 
+def _numbers(value: object, count: int) -> list[float] | None:
+    """Ровно ``count`` конечных чисел или ``None``, если запись неверна."""
+
+    if not isinstance(value, (list, tuple)) or len(value) != count:
+        return None
+    if any(isinstance(item, bool) or not isinstance(item, (int, float))
+           for item in value):
+        return None
+    numbers = [float(item) for item in value]
+    if not all(math.isfinite(item) for item in numbers):
+        return None
+    return numbers
+
+
+def _clean_pins(value: object) -> dict:
+    """Положения пинов: сторона из ``SIDES`` и числовое смещение."""
+
+    if not isinstance(value, dict):
+        return {}
+    pins = {}
+    for name, data in value.items():
+        if not isinstance(data, dict) or data.get("side") not in SIDES:
+            continue
+        offset = _numbers([data.get("offset")], 1)
+        if offset is not None:
+            pins[str(name)] = {"side": data["side"], "offset": offset[0]}
+    return pins
+
+
+def _clean_net(value: object) -> dict | None:
+    """Трасса цепи, если все её отрезки горизонтальны или вертикальны."""
+
+    if not isinstance(value, dict):
+        return None
+    segments = value.get("segments", [])
+    junctions = value.get("junctions", [])
+    if not isinstance(segments, list) or not isinstance(junctions, list):
+        return None
+    segments = [_numbers(item, 4) for item in segments]
+    junctions = [_numbers(item, 2) for item in junctions]
+    if None in segments or None in junctions:
+        return None
+    if any(x1 != x2 and y1 != y2 for x1, y1, x2, y2 in segments):
+        return None
+    return {"segments": segments, "junctions": junctions}
+
+
+def _clean_geometry(data: dict) -> dict:
+    """Оставить из геометрии блока в ``.sch.json`` только верные записи.
+
+    Схематик может поправить человек или испортить сбой, а JSON при
+    этом останется правильным. Неверную запись холст отбрасывает, и
+    объект раскладывается автоматически, как недостающий (п. 1.6).
+    """
+
+    result: dict = {
+        "pins": _clean_pins(data.get("pins")),
+        "instances": {},
+        "nets": {},
+    }
+    frame = _numbers(data.get("frame"), 4)
+    if frame is not None and frame[2] > 0 and frame[3] > 0:
+        result["frame"] = frame
+    instances = data.get("instances")
+    if isinstance(instances, dict):
+        for name, value in instances.items():
+            if not isinstance(value, dict):
+                continue
+            entry: dict = {"pins": _clean_pins(value.get("pins"))}
+            pos = _numbers(value.get("pos"), 2)
+            if pos is not None:
+                entry["pos"] = pos
+            size = _numbers(value.get("size"), 2)
+            if size is not None and size[0] > 0 and size[1] > 0:
+                entry["size"] = size
+            result["instances"][str(name)] = entry
+    nets = data.get("nets")
+    if isinstance(nets, dict):
+        for name, value in nets.items():
+            net = _clean_net(value)
+            if net is not None:
+                result["nets"][str(name)] = net
+    return result
+
+
 def _diag(code: str, message: str, block: str | None,
           obj: str | None = None) -> Diagnostic:
     return Diagnostic(
@@ -973,7 +1060,7 @@ class Canvas(QGraphicsView):
                 blocks = schematic
             if isinstance(blocks, dict):
                 self._geometry = {
-                    str(name): dict(data)
+                    str(name): _clean_geometry(data)
                     for name, data in blocks.items()
                     if isinstance(data, dict)
                     and ("frame" in data or "instances" in data

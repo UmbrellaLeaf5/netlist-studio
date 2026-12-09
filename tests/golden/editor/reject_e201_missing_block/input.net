@@ -1,0 +1,6 @@
+block main
+  pin a n1
+  net n1
+  inst x sub amplifier
+  x.in n1
+end

@@ -1,0 +1,4 @@
+{"input_file": "схемы/my design.net", "checks": ["hierarchy", "pin"],
+ "primitives_file": "lib, v2.net", "top": "top_1", "flat_nets": true,
+ "warnings_as_errors": true, "no_warnings": false, "output_format": "json",
+ "max_errors": 7, "extra_args": "--output \"отчёт 1.txt\" -q"}

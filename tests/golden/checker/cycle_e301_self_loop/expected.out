@@ -1,0 +1,3 @@
+input.net:8: error E301 [cycle] цикл в иерархии: main -> u1 (leaf) -> again (leaf)
+Итого: 1 ошибка, 0 предупреждений
+exit code: 1

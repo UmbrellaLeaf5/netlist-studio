@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "blocks": {
+    "main": {
+      "frame": "wide",
+      "pins": {"a": {"side": "middle", "offset": 40}},
+      "instances": {"r1": {"pos": [240, "x"], "size": null}},
+      "nets": {"n1": {"segments": [[0, 0, 10, 10]], "junctions": []}}
+    }
+  }
+}

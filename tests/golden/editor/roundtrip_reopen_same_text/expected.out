@@ -1,0 +1,59 @@
+== open
+документ открыт
+панель «Диагностика»:
+  Ошибок и предупреждений нет.
+== save
+сохранено
+== net
+primitive diode1 p1 p2
+
+block main
+  pin a1 n1
+  pin a2 n2
+  net n1
+  net n2
+  inst b1i1 sub block1
+  b1i1.a1 n1
+  b1i1.a2 n2
+end
+
+block block1
+  pin a1 n1
+  pin a2 n2
+  net n1
+  net n2
+  inst d1 prim diode1
+  d1.p1 n1
+  d1.p2 n2
+end
+== close
+окно закрыто
+== open
+документ открыт
+панель «Диагностика»:
+  Ошибок и предупреждений нет.
+== save
+сохранено
+== net
+primitive diode1 p1 p2
+
+block main
+  pin a1 n1
+  pin a2 n2
+  net n1
+  net n2
+  inst b1i1 sub block1
+  b1i1.a1 n1
+  b1i1.a2 n2
+end
+
+block block1
+  pin a1 n1
+  pin a2 n2
+  net n1
+  net n2
+  inst d1 prim diode1
+  d1.p1 n1
+  d1.p2 n2
+end
+exit code: 0

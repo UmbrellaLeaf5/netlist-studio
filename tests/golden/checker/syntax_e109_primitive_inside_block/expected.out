@@ -1,0 +1,3 @@
+input.net:12: error E109 [syntax] primitive внутри блока
+Итого: 1 ошибка, 0 предупреждений
+exit code: 1

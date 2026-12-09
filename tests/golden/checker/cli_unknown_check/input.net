@@ -1,0 +1,12 @@
+# A correct netlist: the test is about the command line only
+primitive res p q
+
+block main
+  pin a n1
+  pin b n2
+  net n1
+  net n2
+  inst r1 prim res
+  r1.p n1
+  r1.q n2
+end

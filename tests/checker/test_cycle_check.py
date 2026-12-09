@@ -51,8 +51,10 @@ def index_stub(**blocks):
 
 class CheckTest(unittest.TestCase):
     def test_metadata(self):
+        # Описание кода — дословно из таблицы раздела 7, как у других
+        # проверок: --list-codes печатает их одной таблицей.
         self.assertEqual(cycle_check.NAME, "cycle")
-        self.assertEqual(cycle_check.CODES, {"E301": "Цикл в иерархии блоков"})
+        self.assertEqual(cycle_check.CODES, {"E301": "цикл в иерархии"})
 
     def test_no_cycles_skips_dfs_and_edge_lookup(self):
         walker = walker_stub()

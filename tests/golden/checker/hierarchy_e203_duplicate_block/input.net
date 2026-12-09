@@ -1,0 +1,32 @@
+# The second 'block leaf' repeats the first one.
+primitive R p q
+
+block main
+  pin a n1
+  pin b n2
+  net n1
+  net n2
+  inst u1 sub leaf
+  u1.x n1
+  u1.y n2
+end
+
+block leaf
+  pin x n1
+  pin y n2
+  net n1
+  net n2
+  inst r1 prim R
+  r1.p n1
+  r1.q n2
+end
+
+block leaf
+  pin x n1
+  pin y n2
+  net n1
+  net n2
+  inst r1 prim R
+  r1.p n1
+  r1.q n2
+end

@@ -1,0 +1,13 @@
+# Elements are separated by tabs and runs of blanks (section 1.1).
+# Lines are indented with tabs, some lines end with blanks or tabs.
+primitive	res		a   b
+block   main
+	pin	in	n1
+	  pin out    n2  
+    net	n1
+		net n2	
+ 	
+inst	 r1  prim	res
+	r1.a	n1
+	r1.b    n2
+end	

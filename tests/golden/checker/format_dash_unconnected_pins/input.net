@@ -1,0 +1,11 @@
+# "-" in place of a net means the pin is not connected (section 1.1).
+# It is not a net name, so there is no E601 and no E102 for it.
+primitive res a b
+block main
+  pin a1 n1
+  pin a2 -
+  net n1
+  inst r1 prim res
+  r1.a n1
+  r1.b -
+end

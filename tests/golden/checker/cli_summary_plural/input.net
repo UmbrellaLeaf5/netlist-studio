@@ -1,0 +1,70 @@
+# 22 pairs of nets: wK is connected to the single pin pK (W604),
+# eK is connected to nothing (E603). The net lines alternate wK, eK.
+block main
+  pin p1 w1
+  pin p2 w2
+  pin p3 w3
+  pin p4 w4
+  pin p5 w5
+  pin p6 w6
+  pin p7 w7
+  pin p8 w8
+  pin p9 w9
+  pin p10 w10
+  pin p11 w11
+  pin p12 w12
+  pin p13 w13
+  pin p14 w14
+  pin p15 w15
+  pin p16 w16
+  pin p17 w17
+  pin p18 w18
+  pin p19 w19
+  pin p20 w20
+  pin p21 w21
+  pin p22 w22
+  net w1
+  net e1
+  net w2
+  net e2
+  net w3
+  net e3
+  net w4
+  net e4
+  net w5
+  net e5
+  net w6
+  net e6
+  net w7
+  net e7
+  net w8
+  net e8
+  net w9
+  net e9
+  net w10
+  net e10
+  net w11
+  net e11
+  net w12
+  net e12
+  net w13
+  net e13
+  net w14
+  net e14
+  net w15
+  net e15
+  net w16
+  net e16
+  net w17
+  net e17
+  net w18
+  net e18
+  net w19
+  net e19
+  net w20
+  net e20
+  net w21
+  net e21
+  net w22
+  net e22
+end

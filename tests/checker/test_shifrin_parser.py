@@ -7,7 +7,7 @@ from types import SimpleNamespace as Row
 from unittest.mock import patch
 
 from src.checker import checker_parser as cp
-from src.core.model import PinRef, SourceLoc
+from src.core.model import InstanceKind, PinRef, SourceLoc
 
 
 def raw():
@@ -58,6 +58,16 @@ class CheckerParserTest(unittest.TestCase):
             before = getter()
             getter().clear()
             self.assertEqual(getter(), before)
+
+    def test_instance_kind_is_enum_member(self):
+        loc = SourceLoc("a.net", 1)
+        insts = [Row(name=k, kind=k, type_name="T", loc=loc) for k in ("sub", "prim")]
+        source = raw()
+        source.blocks = [Row(name="main", loc=loc, pins=[], nets=[], instances=insts,
+                             connections=[])]
+        kinds = [i.kind for i in cp.CheckerDraft(source).blocks()[0].instances()]
+        self.assertEqual([type(k) for k in kinds], [InstanceKind, InstanceKind])
+        self.assertEqual(kinds, [InstanceKind.SUB, InstanceKind.PRIM])
 
     def test_primitive_pins_do_not_mutate_draft(self):
         source = raw()

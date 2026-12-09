@@ -1,0 +1,3 @@
+input.net:7: error E301 [cycle] цикл в иерархии: x -> to_y (y) -> to_x (x)
+Итого: 1 ошибка, 0 предупреждений
+exit code: 1

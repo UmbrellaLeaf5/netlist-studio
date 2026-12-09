@@ -53,12 +53,33 @@ class FileFunctionsTest(unittest.TestCase):
         Path(str(self.path) + ".lock").write_text("occupied", encoding="ascii")
         self.assertEqual(fm.read_text(str(self.path)), "схема\n\ufffd\n")
 
+    def test_read_text_keeps_lone_cr_and_crlf_for_syntax_check(self):
+        # По § 1.1 конец строки только LF или CRLF: одиночный CR остаётся
+        # в тексте, чтобы SyntaxCheck сообщил о нём ошибку.
+        self.path.write_bytes(b"block main\rpin a n\r\nend\n")
+        self.assertEqual(fm.read_text(str(self.path)),
+                         "block main\rpin a n\r\nend\n")
+
     def test_read_text_reports_access_errors(self):
         with self.assertRaises(fm.FileAccessError):
             fm.read_text(str(self.path))
         with patch.object(Path, "read_text", side_effect=PermissionError("denied")):
             with self.assertRaises(fm.FileAccessError):
                 fm.read_text(str(self.path))
+
+    def test_access_errors_keep_errno_and_file_name(self):
+        for function in (fm.read_text, fm.file_sha256):
+            with self.subTest(function=function.__name__):
+                with self.assertRaises(fm.FileAccessError) as error:
+                    function(str(self.path))
+                self.assertEqual((error.exception.errno, error.exception.filename),
+                                 (errno.ENOENT, str(self.path)))
+                self.assertIn(str(self.path), str(error.exception))
+        message = fm.FileAccessError("missing")
+        with patch.object(Path, "read_bytes", side_effect=OSError("missing")):
+            with self.assertRaises(fm.FileAccessError) as error:
+                fm.read_text(str(self.path))
+        self.assertEqual(str(error.exception), str(message))
 
     def test_file_sha256_hashes_original_bytes(self):
         self.path.write_bytes(b"abc")

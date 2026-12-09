@@ -294,11 +294,12 @@ class IndentTest(unittest.TestCase):
 class RoundTripTest(unittest.TestCase):
     """parse(serialize(m)) восстанавливает ту же модель.
 
-    Контракт формулирует это как
-    `Netlist.from_view(CheckerDraft(parse(serialize(m)).raw)) == m`, но у
-    Netlist нет __eq__, и `==` сравнивает объекты по идентичности.
-    Поэтому равенство моделей проверяется по их содержимому: по
-    повторной сериализации и по составу блоков.
+    Контракт: `Netlist.from_view(CheckerDraft(parse(serialize(m)).raw)) == m`.
+    Netlist сравнивает и SourceLoc с source_file (п. 2.1), поэтому буквально
+    равенство выполняется для модели, прочитанной из своего же текста: её
+    номера строк те же, что даст повторный разбор. Модель, собранная в
+    редакторе (loc без файла и строки), сравнивается по содержимому:
+    по повторной сериализации и по составу блоков.
     """
 
     def setUp(self) -> None:
@@ -361,6 +362,12 @@ class RoundTripTest(unittest.TestCase):
             )
 
         self.assertEqual(shape(restored), shape(model))
+
+    def test_contract_equality_for_model_read_from_its_text(self):
+        """Контракт буквально: from_view(CheckerDraft(parse(serialize(m)).raw)) == m."""
+        serializer = NetlistSerializer()
+        model = self.restore(serializer.serialize(self.build_model()))
+        self.assertEqual(self.restore(serializer.serialize(model)), model)
 
     def test_header_does_not_break_round_trip(self):
         """Заголовок-комментарий при разборе игнорируется, модель та же."""

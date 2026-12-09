@@ -1,0 +1,6 @@
+input.net:7: warning W604 [net] цепь 'tap' блока 'main' подключена только к одному пину ('r1.q')
+input.net:8: error E501 [pin] внешний пин 'b' блока 'main' не подключён
+input.net:12: error E201 [hierarchy] инстанс 'u1' ссылается на несуществующий блок 'nosuch'
+input.net:13: error E101 [syntax] нераспознанный тип строки
+Итого: 3 ошибки, 1 предупреждение
+exit code: 1

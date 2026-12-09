@@ -113,11 +113,32 @@ class SaveResult:
     sha256: str
 
 
+def _access_error(exc: OSError) -> FileAccessError:
+    """Перенести errno и имена файлов: exc.args их имени не содержит.
+
+    У OSError с кодом ошибки args равен (errno, strerror), а имя файла
+    хранится отдельно. Без него сообщение не говорит, какой файл виноват.
+
+    Args:
+        exc: Исходная ошибка операционной системы.
+
+    Returns:
+        FileAccessError с теми же errno, текстом и именами файлов.
+    """
+    if exc.errno is None:
+        return FileAccessError(*exc.args)
+    return FileAccessError(
+        exc.errno, exc.strerror, exc.filename, None, exc.filename2
+    )
+
+
 def read_text(path: str) -> str:
     """Прочитать UTF-8, оставив ошибки содержимого синтаксической проверке.
 
     Замена неверных байтов сохраняет строки: SyntaxCheck сможет сообщить
-    E108 с номером строки. Ошибки доступа имеют единый тип FileAccessError.
+    E108 с номером строки. Байты декодируются без universal newlines:
+    одиночный CR не является концом строки (§ 1.1) и доходит до проверки.
+    Ошибки доступа имеют единый тип FileAccessError.
 
     Args:
         path: Путь к файлу документа или вспомогательному файлу.
@@ -129,9 +150,9 @@ def read_text(path: str) -> str:
         FileAccessError: Файл отсутствует либо недоступен для чтения.
     """
     try:
-        return Path(path).read_text(encoding="utf-8", errors="replace")
+        return Path(path).read_bytes().decode("utf-8", errors="replace")
     except OSError as exc:
-        raise FileAccessError(*exc.args) from exc
+        raise _access_error(exc) from exc
 
 
 def write_text_atomic(path: str, text: str) -> str:
@@ -182,7 +203,7 @@ def _write_bytes_atomic(path: str, data: bytes) -> str:
         os.replace(temporary, path)
         temporary = None  # После replace временного имени уже нет.
     except OSError as exc:
-        raise FileAccessError(*exc.args) from exc
+        raise _access_error(exc) from exc
     finally:
         if temporary is not None:
             os.unlink(temporary)
@@ -241,7 +262,7 @@ def file_sha256(path: str) -> str:
         with open(path, "rb") as stream:
             return hashlib.file_digest(stream, "sha256").hexdigest()
     except OSError as exc:
-        raise FileAccessError(*exc.args) from exc
+        raise _access_error(exc) from exc
 
 
 def _windows_alive(pid: int) -> bool:
@@ -393,7 +414,7 @@ class FileManager:
         except FileNotFoundError:
             return None
         except OSError as exc:
-            raise FileAccessError(*exc.args) from exc
+            raise _access_error(exc) from exc
         except UnicodeError:
             epoch = datetime.fromtimestamp(0, timezone.utc)
             return LockInfo(0, "unknown", epoch, False)
@@ -472,7 +493,7 @@ class FileManager:
         except OSError as exc:
             if isinstance(exc, FileAccessError):
                 raise
-            raise FileAccessError(*exc.args) from exc
+            raise _access_error(exc) from exc
         data_fd = None
         try:
             _restore_transaction(path)
@@ -487,7 +508,7 @@ class FileManager:
             if isinstance(exc, OSError) and not isinstance(
                 exc, FileAccessError
             ):
-                raise FileAccessError(*exc.args) from exc
+                raise _access_error(exc) from exc
             raise
 
     @staticmethod
@@ -596,7 +617,7 @@ class FileManager:
         except OSError as exc:
             if isinstance(exc, FileAccessError):
                 raise
-            raise FileAccessError(*exc.args) from exc
+            raise _access_error(exc) from exc
         finally:
             if handles is not None:
                 self._release(path, *handles)
@@ -651,7 +672,7 @@ class FileManager:
         except OSError as exc:
             if fd is not None:
                 os.close(fd)
-            raise FileAccessError(*exc.args) from exc
+            raise _access_error(exc) from exc
 
     def _save_locked(
         self, target: str, text: str, schematic: str
@@ -688,7 +709,7 @@ class FileManager:
         except OSError as exc:
             if isinstance(exc, FileAccessError):
                 raise
-            raise FileAccessError(*exc.args) from exc
+            raise _access_error(exc) from exc
         finally:
             if handles is not None:
                 self._release(target, *handles)
@@ -774,7 +795,7 @@ class FileManager:
             try:
                 self._release(self._path, self._lock_fd, self._data_fd)
             except OSError as exc:
-                raise FileAccessError(*exc.args) from exc
+                raise _access_error(exc) from exc
             finally:
                 self._path = self._lock_fd = self._data_fd = None
 

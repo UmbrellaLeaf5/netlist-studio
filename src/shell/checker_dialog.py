@@ -64,17 +64,31 @@ _RESERVED = {"block", "end", "pin", "net", "inst", "sub", "prim", "primitive"}
 def build_args(state: CheckerDialogState) -> list[str]:
     """Вернуть аргументы CheckerCLI без имени исполняемой программы.
 
-    Состояние не меняется; файлы не открываются, QApplication не нужен.
-    TypeError означает неверный тип поля. ValueError означает пустой файл,
-    отсутствие проверок, неверное имя блока или несогласованные кавычки.
-    Дополнительные аргументы дописываются последними, как в интерфейсе.
+    Порядок как в примере п. 5.3: файл, --checks, --primitives, --top,
+    --format, флаги, --max-errors. --format передаётся всегда, --top —
+    только для корня не main. Дополнительные аргументы дописываются
+    последними. Состояние не меняется; файлы не открываются, QApplication
+    не нужен. TypeError означает неверный тип поля. ValueError означает
+    пустой файл, отсутствие проверок, неверное имя блока или кавычки.
     """
     _validate_state(state)
     _validate_launch(state)
+    try:
+        # shlex только разбирает кавычки; он не выполняет shell-команды.
+        # На Windows в этом поле удобнее писать пути через / или в кавычках.
+        extra = shlex.split(state.extra_args)
+    except ValueError as error:
+        # Текст shlex английский (No closing quotation), а его видит GUI.
+        raise ValueError(
+            "Дополнительные аргументы: не закрыта кавычка или '\\' в конце."
+        ) from error
     args = [state.input_file, "--checks", ",".join(state.checks)]
     if state.primitives_file:
         args.extend(["--primitives", state.primitives_file])
-    args.extend(["--top", state.top, "--format", state.output_format])
+    # main — значение --top по умолчанию у CheckerCLI (п. 6.3).
+    if state.top != "main":
+        args.extend(["--top", state.top])
+    args.extend(["--format", state.output_format])
     for enabled, option in (
         (state.flat_nets, "--flat-nets"),
         (state.warnings_as_errors, "-W"),
@@ -84,18 +98,17 @@ def build_args(state: CheckerDialogState) -> list[str]:
             args.append(option)
     if state.max_errors:
         args.extend(["--max-errors", str(state.max_errors)])
-    # shlex только разбирает кавычки; он не выполняет shell-команды.
-    # На Windows в этом поле удобнее писать пути через / или в кавычках.
-    args.extend(shlex.split(state.extra_args))
-    return args
+    return args + extra
 
 
 def _validate_launch(state: CheckerDialogState) -> None:
     """Проверить готовность снимка к запуску без обращения к диску."""
     if not state.input_file.strip():
         raise ValueError("Выберите файл нетлиста.")
-    if state.input_file.startswith("-"):
-        raise ValueError("Для имени с '-' укажите полный путь или ./имя.")
+    # argparse принял бы такое имя за опцию: «-lib.net» у --primitives тоже.
+    for path in (state.input_file, state.primitives_file):
+        if path.startswith("-"):
+            raise ValueError("Для имени с '-' укажите полный путь или ./имя.")
     if not state.checks:
         raise ValueError("Выберите хотя бы одну проверку.")
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", state.top):
@@ -348,6 +361,7 @@ if _QT_AVAILABLE:
             self._stop_button.setAutoDefault(False)
             self._stop_button.clicked.connect(lambda: self.stopRequested.emit())
             close_button = QPushButton("Закрыть", self)
+            close_button.setObjectName("close_button")
             close_button.setAutoDefault(False)
             close_button.clicked.connect(self.reject)
             for button in (self._run_button, self._stop_button, close_button):

@@ -35,9 +35,9 @@ NetlistParser (общий для редактора и чекера) превр�
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING
 
-from src.core.model import Diagnostic, PinRef, SourceLoc
+from src.core.model import Diagnostic, InstanceKind, PinRef, SourceLoc
 
 if TYPE_CHECKING:
     # Сырые данные нужны только для аннотаций. NetlistParser во время
@@ -97,7 +97,7 @@ class DraftOrphan:
 class DraftInstance:
     """Строка `inst NAME sub|prim TYPE` вместе со строками своих пинов."""
     name: str
-    kind: Literal["sub", "prim"]
+    kind: InstanceKind      # элемент enum, как требует InstanceView
     type_name: str
     loc: SourceLoc
     _pins: tuple[DraftPin, ...] = ()
@@ -230,12 +230,14 @@ def _block(raw: RawBlock) -> DraftBlock:
     for conn in raw.connections:
         by_instance.setdefault(conn.instance, []).append(conn)
 
+    # Вид в сырых данных — строка "sub" или "prim": строку `inst` с
+    # другим видом парсер не пропускает (E101), так что InstanceKind()
+    # здесь не падает.
     instances: list[DraftInstance] = []
     for inst in raw.instances:
         conns = by_instance.pop(inst.name, [])
         instances.append(DraftInstance(
-            inst.name, cast("Literal['sub', 'prim']", inst.kind),
-            inst.type_name, inst.loc,
+            inst.name, InstanceKind(inst.kind), inst.type_name, inst.loc,
             tuple(DraftPin(c.pin, c.net, c.loc) for c in conns)))
 
     # Всё, что осталось в by_instance, не нашло своего инстанса. Порядок

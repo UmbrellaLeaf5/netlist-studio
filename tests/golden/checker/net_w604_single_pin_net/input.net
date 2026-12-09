@@ -1,0 +1,11 @@
+# Net tap is connected to one pin only, r1.q
+primitive res p q
+
+block main
+  pin a n1
+  net n1
+  net tap
+  inst r1 prim res
+  r1.p n1
+  r1.q tap
+end

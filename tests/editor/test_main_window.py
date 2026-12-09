@@ -19,6 +19,7 @@ from PySide6.QtCore import QCoreApplication, QObject, QSettings, Signal
 from PySide6.QtGui import QAction, QKeySequence, QShortcutEvent
 from PySide6.QtWidgets import QMessageBox
 
+from src.core.hierarchy import HierarchyWalker
 from src.core.model import Diagnostic, Severity, SourceLoc
 from src.core.parser import NetlistParser, ParseResult, RawNetlist
 from src.editor.canvas import (
@@ -357,6 +358,41 @@ def test_close_flushes_autosave_and_releases_file(window, tmp_path):
     window.autosave.flush.assert_called_once_with()
     assert window.fm.current_path is None
     assert window.fm.check_lock(str(path)) is None
+
+
+def test_close_unsaved_new_document_does_not_flush_autosave(
+    window, monkeypatch
+):
+    """У нового документа нет пути. Если закрыть его без сохранения, окно
+    не вызывает автосохранение: записывать изменения некуда.
+    """
+    window.undo_stack.push(AddBlockCommand("amp", 1))
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *a, **k: QMessageBox.Discard
+    )
+
+    assert window.close()
+
+    window.autosave.flush.assert_not_called()
+
+
+def test_open_shows_hierarchy_warnings_of_accepted_document(
+    window, tmp_path, monkeypatch
+):
+    """Предупреждения проверки иерархии не мешают открытию и видны в
+    панели диагностики.
+    """
+    path = tmp_path / "unused.net"
+    path.write_text("block main\nend\nblock spare\nend\n", encoding="utf-8")
+    warning = Diagnostic(
+        "W206", Severity.WARNING, "hierarchy",
+        "блок 'spare' недостижим из 'main'", SourceLoc(str(path), 3),
+    )
+    monkeypatch.setattr(HierarchyWalker, "validate", lambda self: [warning])
+
+    assert window.open_document(str(path))
+
+    assert window.diagnostics_list.item(0).text() == warning.format()
 
 
 def test_rejected_open_does_not_replace_already_open_document(

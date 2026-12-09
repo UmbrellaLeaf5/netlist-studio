@@ -1,0 +1,4 @@
+{"input_file": "design.net", "checks": ["cycle", "pin", "net"],
+ "primitives_file": "lib.net", "top": "top_1", "flat_nets": true,
+ "warnings_as_errors": true, "no_warnings": true, "output_format": "json",
+ "max_errors": 5, "extra_args": "--lenient-primitives"}

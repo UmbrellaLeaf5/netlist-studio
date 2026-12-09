@@ -1,0 +1,9 @@
+"design.net"
+"--checks"
+"pin"
+"--format"
+"text"
+"--output"
+"report file.txt"
+"-q"
+exit code: 0

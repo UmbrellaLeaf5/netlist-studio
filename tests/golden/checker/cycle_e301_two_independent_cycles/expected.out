@@ -1,0 +1,4 @@
+input.net:13: error E301 [cycle] цикл в иерархии: main -> ua (a) -> ub (b) -> ua2 (a)
+input.net:17: error E301 [cycle] цикл в иерархии: main -> uc (c) -> uc2 (c)
+Итого: 2 ошибки, 0 предупреждений
+exit code: 1

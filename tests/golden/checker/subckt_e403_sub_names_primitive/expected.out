@@ -1,0 +1,3 @@
+input.net:11: error E403 [subckt] инстанс 'g1' объявлен как подсхема (sub), но 'AND' это примитив (prim); нужно 'inst g1 prim AND'
+Итого: 1 ошибка, 0 предупреждений
+exit code: 1

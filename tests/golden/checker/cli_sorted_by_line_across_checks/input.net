@@ -1,0 +1,14 @@
+# Messages of four checks, placed in the file in the reverse order of the checks
+primitive res p q
+
+block main
+  pin a n1
+  net n1
+  net tap               # W604 (net)
+  pin b -               # E501 (pin)
+  inst r1 prim res
+  r1.p n1
+  r1.q tap
+  inst u1 sub nosuch    # E201 (hierarchy)
+  r1 p n1               # E101 (syntax)
+end

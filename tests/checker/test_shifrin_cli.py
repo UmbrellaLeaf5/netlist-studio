@@ -1,6 +1,10 @@
 """CheckerCLI, § 4.9 и 6.3. Запуск: python -m unittest tests.checker.test_shifrin_cli"""
+import errno
 import io
 import json
+import os
+import runpy
+import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from types import SimpleNamespace
@@ -109,6 +113,14 @@ class CLITest(unittest.TestCase):
         self.assertEqual([d["code"] for d in json.loads(self.out.getvalue())["diagnostics"]],
                          ["E101", "W504", "E501"])
 
+    def test_limit_keeps_warning_on_line_of_last_error(self):
+        self.modules["pin"].check.return_value = [diag("E502", 2), diag("W504", 2),
+                                                  diag("W504", 3), diag("E502", 4)]
+        self.assertEqual(self.execute("design", "--max-errors", "1", "-f", "json"), 1)
+        self.assertEqual([(d["code"], d["loc"]["line"])
+                          for d in json.loads(self.out.getvalue())["diagnostics"]],
+                         [("E502", 2), ("W504", 2)])
+
     def test_read_and_write_errors(self):
         for results in [[OSError("design")], ["source", OSError("library")]]:
             self.read.side_effect = results
@@ -140,6 +152,57 @@ class CLITest(unittest.TestCase):
             out = io.StringIO()
             cli.report([d] * n, "text", out, "design", quiet=True)
             self.assertEqual(out.getvalue(), f"Итого: {expected}, 0 предупреждений\n")
+
+    def test_program_name_does_not_depend_on_launch(self):
+        script = os.path.join(os.path.dirname(cli.__file__), "__main__.py")
+        for argv0 in [script, r"C:\dist\netlist-checker.exe"]:
+            with self.subTest(argv0=argv0), patch.object(sys, "argv", [argv0, "--version"]):
+                out = io.StringIO()
+                with redirect_stdout(out), self.assertRaises(SystemExit) as exit_:
+                    runpy.run_path(script, run_name="__main__")
+                self.assertEqual((exit_.exception.code, out.getvalue()),
+                                 (0, f"netlist-checker {cli.__version__}\n"))
+                self.assertTrue(cli.build_arg_parser().format_usage()
+                                .startswith("usage: netlist-checker "))
+
+    def test_report_is_utf8_whatever_the_locale(self):
+        streams = [io.TextIOWrapper(io.BytesIO(), encoding="cp1252", newline="\n")
+                   for _ in range(2)]
+        self.read.side_effect = ["source", OSError(errno.ENOENT, "No such file")]
+        with patch.object(sys, "stdout", streams[0]), patch.object(sys, "stderr", streams[1]):
+            self.assertEqual(cli.main(["design"]), 0)
+            self.assertEqual(cli.main(["design"]), 3)
+        for stream in streams:
+            stream.flush()
+        out, err = (s.buffer.getvalue().decode("utf-8") for s in streams)
+        self.assertEqual(out, "Итого: 0 ошибок, 0 предупреждений\n")
+        self.assertIn("ошибка", err)
+
+    def test_io_errors_name_the_file_in_portable_words(self):
+        for reads, words in [([OSError(errno.ENOENT, "No such file")],
+                              "файл 'design': нет такого файла или каталога"),
+                             (["source", OSError(errno.EACCES, "Access is denied")],
+                              "файл 'lib': нет доступа"),
+                             ([OSError(errno.EIO, "I/O error")], "файл 'design': I/O error")]:
+            with self.subTest(words=words):
+                self.err = io.StringIO()
+                self.read.side_effect = reads
+                self.assertEqual(self.execute("design", "-p", "lib"), 3)
+                self.assertTrue(self.err.getvalue().startswith("netlist-checker: ошибка: "))
+                self.assertIn(words, self.err.getvalue())
+                self.assertNotIn("Errno", self.err.getvalue())
+        self.read.side_effect = None
+        self.write.side_effect = OSError(errno.ENOENT, "No such file")
+        self.assertEqual(self.execute("design", "-o", "out/report"), 3)
+        self.assertIn("в файл 'out/report': нет такого файла или каталога", self.err.getvalue())
+
+    def test_code_table_follows_section_7(self):
+        self.modules["hierarchy"].CODES = {"W202": "w", "E202": "e", "W206": "w"}
+        self.modules["net"].CODES = {"W604": "w", "E601": "e"}
+        self.modules["syntax"].CODES = {"E101": "e"}
+        self.assertEqual(self.execute("--list-codes"), 0)
+        self.assertEqual([line.split()[0] for line in self.out.getvalue().splitlines()],
+                         ["E101", "E202", "W202", "W206", "E601", "W604"])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,4 @@
+input.net:25: error E203 [hierarchy] повторное определение блока 'leaf'
+input.net:33: error E201 [hierarchy] инстанс 'c1' ссылается на несуществующий блок 'cell'
+Итого: 2 ошибки, 0 предупреждений
+exit code: 1

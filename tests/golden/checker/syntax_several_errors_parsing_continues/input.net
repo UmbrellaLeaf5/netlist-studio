@@ -1,0 +1,19 @@
+# Several syntax errors of different kinds in one block. Each bad line
+# is skipped, the rest is parsed, and the other checks still run on the
+# parsed part: they report what the skipped lines leave behind.
+primitive R p q
+
+block main
+  pin a n1
+  pin b n2
+  net n1
+  net n2 n3          # E103; n2 is left undeclared -> E601 twice
+  inst r1 prim R
+  r1.p n1
+  r1.q n2
+  inst r2 prim R
+  r2.p n1
+  r2.q 4n            # E102; r2 is left without pin q -> E401
+  wire n1 n2         # E101
+  primitive C a b    # E109
+end

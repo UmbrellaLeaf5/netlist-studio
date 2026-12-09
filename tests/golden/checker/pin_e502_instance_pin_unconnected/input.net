@@ -1,0 +1,15 @@
+# Pin g1.b of primitive instance g1 is explicitly not connected
+primitive AND a b y
+
+block main
+  pin a n1
+  pin b n2
+  pin y n3
+  net n1
+  net n2
+  net n3
+  inst g1 prim AND
+  g1.a n1
+  g1.b -
+  g1.y n3
+end

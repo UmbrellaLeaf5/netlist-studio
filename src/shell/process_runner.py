@@ -2,11 +2,16 @@
 
 Здесь нет разбора нетлиста и прямых вызовов кода редактора или проверок.
 Аргументы передаются списком, без системной командной оболочки.
+Рабочая папка дочерних программ — текущая папка оболочки, поэтому
+относительные пути значат для них то же, что и для пользователя.
 Автор модуля по спецификации: К. Транович.
 """
 
 from __future__ import annotations
 
+import os
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
@@ -16,6 +21,24 @@ from .settings import Settings
 
 if TYPE_CHECKING:
     from .checker_dialog import CheckerDialog
+
+# Корень репозитория: src/shell/process_runner.py -> parents[2].
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _child_environment() -> QProcessEnvironment:
+    """Вернуть окружение оболочки, в котором находится пакет src.
+
+    "-m src.editor" ищет пакет в текущей папке, а оболочку могли запустить
+    не из корня (cd /tmp && python /путь/main.py). Рабочую папку не меняем:
+    сломались бы относительные пути. Добавляем корень в начало PYTHONPATH.
+    Собранным программам исходники не нужны, окружение остаётся как есть.
+    """
+    environment = QProcessEnvironment.systemEnvironment()
+    if not getattr(sys, "frozen", False):
+        paths = [str(_PROJECT_ROOT), environment.value("PYTHONPATH")]
+        environment.insert("PYTHONPATH", os.pathsep.join(filter(None, paths)))
+    return environment
 
 
 class ProcessRunner(QObject):
@@ -71,10 +94,16 @@ class ProcessRunner(QObject):
             raise ValueError("Путь документа содержит нулевой символ.")
         try:
             command = self._settings.editor_command()
-            args = command[1:] + ([file] if file else [])
-            # PySide6 возвращает пару (успех, pid), а не один bool.
-            # Сам редактор не становится дочерним управляемым QProcess.
-            started, _pid = QProcess.startDetached(command[0], args)
+            # Статический startDetached не принимает окружение, поэтому
+            # настраиваем временный QProcess. Редактор не становится его
+            # управляемым потомком и живёт после удаления этого объекта.
+            launcher = QProcess()
+            launcher.setProgram(command[0])
+            launcher.setArguments(command[1:] + ([file] if file else []))
+            launcher.setProcessEnvironment(_child_environment())
+            # Одни версии PySide6 возвращают bool, другие — (успех, pid).
+            result = launcher.startDetached()
+            started = result[0] if isinstance(result, tuple) else result
         except (OSError, TypeError, ValueError) as error:
             self.failedToStart.emit(f"Не удалось запустить редактор: {error}")
             return False
@@ -127,7 +156,7 @@ class ProcessRunner(QObject):
         self._io_failed = False
         self._active = True
         self._set_dialog_running(True)
-        environment = QProcessEnvironment.systemEnvironment()
+        environment = _child_environment()
         # Python-чекер должен отдавать строки сразу и в известной кодировке.
         # Остальное окружение сохраняется, включая PATH и PYTHONPATH.
         environment.insert("PYTHONIOENCODING", "utf-8:replace")

@@ -1,0 +1,17 @@
+	# Messy but valid: tabs, comments, blank lines, any line order
+
+
+primitive   resistor	p1   p2   # two pins
+
+block main      # root block
+	inst r1 prim resistor
+    r1.p2		out
+  r1.p1 in      # input side
+
+	net in
+net    out
+      pin a  in
+	pin b out
+end   # main
+
+

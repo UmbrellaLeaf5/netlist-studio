@@ -1,0 +1,9 @@
+== open
+документ не открыт
+панель «Диагностика»:
+  input.net:3: error E103 [syntax] неверное число элементов строки
+  input.net:4: error E103 [syntax] неверное число элементов строки
+  input.net:7: error E103 [syntax] неверное число элементов строки
+  input.net:8: error E102 [syntax] некорректный идентификатор '1bad'
+  input.net:10: error E101 [syntax] нераспознанный тип строки
+exit code: 1

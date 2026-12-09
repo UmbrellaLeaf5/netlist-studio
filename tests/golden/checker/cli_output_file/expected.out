@@ -1,0 +1,5 @@
+exit code: 1
+--- report.txt
+input.net:7: warning W604 [net] цепь 'tap' блока 'main' подключена только к одному пину ('r1.q')
+input.net:8: error E603 [net] цепь 'spare' блока 'main' не подключена ни к одному пину
+Итого: 1 ошибка, 1 предупреждение

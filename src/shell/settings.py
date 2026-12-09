@@ -7,8 +7,10 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass, field, fields
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -110,6 +112,19 @@ def _restored_value(name: str, raw: Any, default: Any) -> Any:
     return raw
 
 
+def _default_command(name: str) -> list[str]:
+    """Вернуть команду name ("editor" или "checker") без настройки paths/.
+
+    В собранной PyInstaller версии sys.executable — сама оболочка, а не
+    Python, и "-m" не сработает. Сборка кладёт netlist-shell,
+    netlist-editor и netlist-checker в одну папку, поэтому берём соседа.
+    """
+    if getattr(sys, "frozen", False):
+        suffix = ".exe" if os.name == "nt" else ""
+        return [str(Path(sys.executable).parent / f"netlist-{name}{suffix}")]
+    return [sys.executable, "-m", f"src.{name}"]
+
+
 class Settings:
     """Хранить настройки через QSettings("Netlist", "Shell").
 
@@ -182,7 +197,9 @@ class Settings:
     def editor_command(self) -> list[str]:
         """Вернуть новый список программы и начальных аргументов редактора.
 
-        По умолчанию это [sys.executable, "-m", "src.editor"].
+        Ключ paths/editor имеет приоритет. Без него из исходников это
+        [sys.executable, "-m", "src.editor"], а в собранной версии —
+        [<папка sys.executable>/netlist-editor] (.exe в Windows).
         Файл документа добавляет ProcessRunner. Ошибочная настройка
         paths/editor вызывает ValueError, но программа не запускается.
         """
@@ -191,7 +208,9 @@ class Settings:
     def checker_command(self) -> list[str]:
         """Вернуть новый список программы и начальных аргументов чекера.
 
-        По умолчанию это [sys.executable, "-m", "src.checker"].
+        Ключ paths/checker имеет приоритет. Без него из исходников это
+        [sys.executable, "-m", "src.checker"], а в собранной версии —
+        [<папка sys.executable>/netlist-checker] (.exe в Windows).
         Файл и параметры проверки добавляет ProcessRunner. Ошибочная
         настройка paths/checker вызывает ValueError.
         """
@@ -220,7 +239,7 @@ class Settings:
         """
         value = self.get(f"paths/{name}")
         if value is None:
-            return [sys.executable, "-m", f"src.{name}"]
+            return _default_command(name)
         # INI может вернуть список из одного аргумента как строку.
         # Считаем её одним путём, а не строкой для shell-разбора.
         if isinstance(value, str):

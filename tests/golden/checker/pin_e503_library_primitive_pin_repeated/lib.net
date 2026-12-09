@@ -1,0 +1,2 @@
+# Library of primitives: pin a of AND is listed twice
+primitive AND a b a y

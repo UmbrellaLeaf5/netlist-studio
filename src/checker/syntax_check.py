@@ -14,14 +14,14 @@ from src.core.model import CheckOptions, Diagnostic, NetlistView, Severity, Sour
 
 NAME = "syntax"
 CODES: dict[str, str] = {
-    "E101": "нераспознанная строка",
+    "E101": "нераспознанный тип строки",
     "E102": "некорректный идентификатор",
     "E103": "неверное число элементов строки",
-    "E104": "строка блока вне блока",
-    "E105": "вложенный или незакрытый блок",
+    "E104": "строка блока (pin/net/inst/INST.PIN) вне блока",
+    "E105": "block внутри незакрытого блока / блок не закрыт к концу файла",
     "E106": "end без открытого блока",
     "E107": "зарезервированное слово вместо идентификатора",
-    "E108": "недопустимый не-ASCII символ",
+    "E108": "недопустимый (не-ASCII) символ",
     "E109": "primitive внутри блока",
 }
 KEYWORDS = frozenset({"block", "end", "pin", "net", "inst", "sub", "prim", "primitive"})
@@ -75,25 +75,24 @@ class SyntaxCheck:
 
         counts = {LineKind.BLOCK: 2, LineKind.END: 1, LineKind.PIN: 3,
                   LineKind.NET: 2, LineKind.INST: 4, LineKind.CONN: 2}
-        for number, line in enumerate(lines, 1):
+
+        def lexical(number: int, line: str, tokens: list[str]) -> LineKind | None:
+            """Вид строки или None, если в строке нашлась ошибка."""
             # Проверяем и комментарии: весь файл должен быть ASCII.
             if not line.isascii():
                 error("E108", "недопустимый не-ASCII символ", number)
-                continue
+                return None
             if any(ord(c) < 32 and c != "\t" or ord(c) == 127 for c in line):
                 error("E101", "недопустимый управляющий символ", number)
-                continue
-            tokens = tokenize(line)
+                return None
             kind = classify(tokens)
-            if kind == LineKind.BLANK:
-                continue
             if kind is None:
                 error("E101", "нераспознанный тип строки", number)
-                continue
+                return None
             if (kind == LineKind.PRIMITIVE and len(tokens) < 2
                     or kind in counts and len(tokens) != counts[kind]):
                 error("E103", "неверное число элементов строки", number)
-                continue
+                return None
 
             before = len(diags)
             names: list[str] = []
@@ -120,29 +119,43 @@ class SyntaxCheck:
                     error("E107", f"зарезервированное слово '{name}' вместо имени", number, name)
                 elif ID_RE.fullmatch(name) is None:
                     error("E102", f"некорректный идентификатор '{name}'", number, name)
-            if len(diags) != before:
+            return kind if len(diags) == before else None
+
+        for number, line in enumerate(lines, 1):
+            tokens = tokenize(line)
+            kind = lexical(number, line, tokens)
+            if kind is None:
+                # Строку с ошибкой парсер пропускает, контекст она не меняет.
+                # Кроме начала блока: иначе каждая строка блока с неверным
+                # именем дала бы E104, а его end — E106.
+                if tokens[:1] == ["block"] and opened_at is None:
+                    current, opened_at = (tokens[1:] or [None])[0], number
+                continue
+            if kind == LineKind.BLANK:
                 continue
 
             if kind == LineKind.BLOCK:
-                if current is not None:
+                if opened_at is not None:
                     error("E105", "block внутри незакрытого блока", number, tokens[1])
                 else:
                     current, opened_at = tokens[1], number
             elif kind == LineKind.END:
-                if current is None:
+                if opened_at is None:
                     error("E106", "end без открытого блока", number)
                 else:
                     current, opened_at = None, None
             elif kind == LineKind.PRIMITIVE:
-                if current is not None:
+                if opened_at is not None:
                     error("E109", "primitive внутри блока", number, tokens[1])
-            elif current is None:
+            elif opened_at is None:
                 error("E104", "строка блока вне блока", number)
 
-        if opened_at is not None:
-            # Парсер сохраняет объявление с E105 на открывающей строке.
+        # Парсер сохраняет объявление с E105 на открывающей строке. Если в ней
+        # уже есть ошибка, блок пропущен целиком и второе сообщение лишнее.
+        if opened_at is not None and all(d.loc.line != opened_at for d in diags):
             error("E105", "блок не закрыт к концу файла", opened_at, current)
-        return diags
+        # E105 выше по файлу, чем ошибки внутри блока: порядок — по строкам.
+        return sorted(diags, key=lambda d: d.loc.line)
 
 
 def check(view: NetlistView, opts: CheckOptions | None = None, **kw

@@ -1,0 +1,9 @@
+"design.net"
+"--checks"
+"hierarchy,subckt"
+"--top"
+"core"
+"--format"
+"json"
+"--flat-nets"
+exit code: 0

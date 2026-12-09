@@ -1,0 +1,13 @@
+# Two errors and one warning
+primitive R a b
+
+block main
+  pin x n1
+  pin y n2
+  net n1
+  net n2
+  net n4
+  inst r1 prim R
+  r1.a n1
+  r1.b n3
+end

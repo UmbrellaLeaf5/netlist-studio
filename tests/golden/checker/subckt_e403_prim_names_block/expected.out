@@ -1,0 +1,3 @@
+input.net:24: error E403 [subckt] инстанс 'u1' объявлен как примитив (prim), но 'gate' это подсхема (sub); нужно 'inst u1 sub gate'
+Итого: 1 ошибка, 0 предупреждений
+exit code: 1

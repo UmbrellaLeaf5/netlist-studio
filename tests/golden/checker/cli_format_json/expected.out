@@ -1,0 +1,44 @@
+{
+  "file": "input.net",
+  "errors": 1,
+  "warnings": 2,
+  "diagnostics": [
+    {
+      "code": "W604",
+      "severity": "warning",
+      "check": "net",
+      "message": "цепь 'tap' блока 'main' подключена только к одному пину ('r1.q')",
+      "loc": {
+        "file": "input.net",
+        "line": 8
+      },
+      "block": "main",
+      "obj": "tap"
+    },
+    {
+      "code": "E603",
+      "severity": "error",
+      "check": "net",
+      "message": "цепь 'spare' блока 'main' не подключена ни к одному пину",
+      "loc": {
+        "file": "input.net",
+        "line": 9
+      },
+      "block": "main",
+      "obj": "spare"
+    },
+    {
+      "code": "W604",
+      "severity": "warning",
+      "check": "net",
+      "message": "цепь 'out' блока 'main' подключена только к одному пину ('b')",
+      "loc": {
+        "file": "input.net",
+        "line": 10
+      },
+      "block": "main",
+      "obj": "out"
+    }
+  ]
+}
+exit code: 1

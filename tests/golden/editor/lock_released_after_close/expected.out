@@ -1,0 +1,13 @@
+== open
+документ открыт
+панель «Диагностика»:
+  Ошибок и предупреждений нет.
+== lock
+input.net.lock: pid=<этот редактор> host=<этот компьютер> time=<время>
+== close
+окно закрыто
+== lock
+input.net.lock: нет
+== files
+input.net
+exit code: 0

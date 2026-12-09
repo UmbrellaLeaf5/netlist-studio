@@ -1,0 +1,14 @@
+# Net n3 is used only by line rr.p, and there is no instance rr (a typo for r1)
+primitive res p q
+
+block main
+  pin a n1
+  pin b n2
+  net n1
+  net n2
+  net n3
+  inst r1 prim res
+  r1.p n1
+  r1.q n2
+  rr.p n3
+end
