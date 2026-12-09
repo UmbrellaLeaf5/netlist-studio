@@ -11,14 +11,19 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QAction, QColor, QFont, QKeySequence
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
+    QFormLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -28,6 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.checker.syntax_check import ID_RE, KEYWORDS
 from src.core.hierarchy import HierarchyWalker
 from src.core.model import (
     CheckOptions,
@@ -43,6 +49,7 @@ from src.editor.block_list import BlockList
 from src.editor.canvas import (
     AddBlockCommand,
     AddInstanceCommand,
+    AddPrimitiveCommand,
     Canvas,
     CopyBlockCommand,
     EditorDraft,
@@ -62,6 +69,7 @@ from src.editor.tool_palette import ToolPalette
 from src.editor.undo_stack import UndoStack
 
 AUTOSAVE_DEFAULT = 30_000
+_APP_ICON = Path(__file__).resolve().parents[2] / "assets" / "logo.svg"
 
 
 class EditorMainWindow(QMainWindow):
@@ -69,6 +77,7 @@ class EditorMainWindow(QMainWindow):
 
     def __init__(self, settings: QSettings | None = None) -> None:
         super().__init__()
+        self.setWindowIcon(QIcon(str(_APP_ICON)))
         self.settings = settings or QSettings("Netlist", "Editor")
         self.model = Netlist()
         self.fm = FileManager(NetlistParser(), NetlistSerializer())
@@ -218,6 +227,7 @@ class EditorMainWindow(QMainWindow):
         tools_menu.addAction(self.palette.select_action)
         tools_menu.addAction(self.palette.place_action)
         tools_menu.addAction(self.palette.wire_action)
+        tools_menu.addAction(self.palette.pan_action)
 
         check_menu = menu.addMenu("Проверка")
         check_menu.addAction(self.palette.check_action)
@@ -256,6 +266,10 @@ class EditorMainWindow(QMainWindow):
 
         self.block_list.blockActivated.connect(self.canvas.open_block)
         self.block_list.createRequested.connect(self._new_block)
+        self.block_list.createPrimitiveRequested.connect(self._new_primitive)
+        self.block_list.externalPinRequested.connect(
+            self.canvas.start_external_pin_placement
+        )
         self.block_list.deleteRequested.connect(self._delete_block)
         self.block_list.copyRequested.connect(self._copy_block)
         self.block_list.moveRequested.connect(self._move_block)
@@ -694,6 +708,49 @@ class EditorMainWindow(QMainWindow):
                 break
 
     # ---- блоки ----------------------------------------------------------
+    def _new_primitive(self) -> None:
+        """Запрашивает определение примитива и добавляет его через историю."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Новый примитив")
+        form = QFormLayout(dialog)
+        name_edit = QLineEdit(dialog)
+        pins_edit = QLineEdit(dialog)
+        name_edit.setPlaceholderText("resistor")
+        pins_edit.setPlaceholderText("p1 p2")
+        form.addRow("Имя примитива", name_edit)
+        form.addRow("Пины через пробел или запятую", pins_edit)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel, dialog
+        )
+        form.addRow(buttons)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        try:
+            # При ошибке сохраняем введённый текст для исправления.
+            while dialog.exec() == QDialog.Accepted:
+                name = name_edit.text().strip()
+                pins = pins_edit.text().replace(",", " ").split()
+                error = self._primitive_input_error(name, pins)
+                if error is None:
+                    self.undo_stack.push(AddPrimitiveCommand(name, pins))
+                    return
+                self._error("Не удалось создать примитив", error)
+        finally:
+            dialog.deleteLater()
+
+    def _primitive_input_error(self, name: str, pins: list[str]) -> str | None:
+        """Проверяет имена по правилам формата, прежде чем менять черновик."""
+        if not name:
+            return "Введите имя примитива."
+        for value in (name, *pins):
+            if not ID_RE.fullmatch(value) or value in KEYWORDS:
+                return f"Недопустимое имя: {value}."
+        if len(set(pins)) != len(pins):
+            return "Имена пинов должны быть уникальными."
+        if self.canvas.draft.find_primitive(name) is not None:
+            return f"Примитив '{name}' уже существует."
+        return None
+
     def _new_block(self) -> None:
         name, ok = QInputDialog.getText(
             self, "Новый блок", "Имя блока:"
@@ -914,10 +971,18 @@ def main(argv: list[str] | None = None) -> int:
     """Точка входа ``python -m src.editor [FILE]``."""
 
     arguments = list(sys.argv[1:] if argv is None else argv)
-    app = QApplication.instance() or QApplication(
-        ["netlist-editor", *arguments]
-    )
+    app = QApplication.instance()
+    if app is None:
+        if sys.platform == "win32":
+            from ctypes import windll
+
+            # Редактор запускается отдельным процессом и получает свой значок.
+            windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "NetlistStudio.Editor"
+            )
+        app = QApplication(["netlist-editor", *arguments])
     window = EditorMainWindow()
+    app.setWindowIcon(window.windowIcon())
     window.show()
     if arguments:
         window.open_document(arguments[0])

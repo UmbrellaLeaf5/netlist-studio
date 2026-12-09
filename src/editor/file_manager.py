@@ -189,28 +189,48 @@ def _write_bytes_atomic(path: str, data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _document_data_dir(path: str) -> Path:
+    """Возвращает постоянный каталог документа, определённый его путём."""
+    if os.name == "nt":
+        root = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local"
+        app_dir = Path(root) / "NetlistStudio"
+    else:
+        root = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
+        app_dir = Path(root) / "netlist-studio"
+    canonical = os.path.normcase(os.path.realpath(path))
+    key = hashlib.sha256(os.fsencode(canonical)).hexdigest()
+    return app_dir / "documents" / key
+
+
 def schematic_path(path: str) -> str:
-    """Получить a/b.sch.json из a/b.net, сохранив каталог документа.
-
-    Args:
-        path: Путь к файлу документа или вспомогательному файлу.
-
-    Returns:
-        Путь .sch.json в каталоге исходного документа.
-    """
-    return str(Path(path).with_suffix(".sch.json"))
+    """Возвращает путь геометрии в каталоге данных документа."""
+    return str(_document_data_dir(path) / "document.sch.json")
 
 
 def history_path(path: str) -> str:
-    """Получить a/b.history.json: историю связывает с .net хэш, не имя.
+    """Возвращает путь истории рядом с геометрией документа."""
+    return str(_document_data_dir(path) / "document.history.json")
 
-    Args:
-        path: Путь к файлу документа или вспомогательному файлу.
 
-    Returns:
-        Путь .history.json в каталоге исходного документа.
-    """
-    return str(Path(path).with_suffix(".history.json"))
+def transaction_path(path: str) -> str:
+    """Возвращает путь журнала незавершённого сохранения документа."""
+    return str(_document_data_dir(path) / "transaction.json")
+
+
+def _import_legacy_data(path: str) -> None:
+    """Копирует старые данные под блокировкой, сохраняя исходные файлы."""
+    if not Path(path).is_file():
+        return
+    for suffix, target in ((".sch.json", schematic_path(path)),
+                           (".history.json", history_path(path))):
+        if Path(target).exists():
+            continue
+        try:
+            payload = Path(path).with_suffix(suffix).read_bytes()
+        except FileNotFoundError:
+            continue
+        Path(target).parent.mkdir(parents=True, exist_ok=True)
+        _write_bytes_atomic(target, payload)
 
 
 def lock_path(path: str) -> str:
@@ -476,6 +496,7 @@ class FileManager:
         data_fd = None
         try:
             _restore_transaction(path)
+            _import_legacy_data(path)
             if os.path.exists(path):
                 data_fd = _open_locked_data(path)
             return fd, data_fd
@@ -624,6 +645,7 @@ class FileManager:
             old_schematic = Path(companion).read_bytes()
         except FileNotFoundError:
             old_schematic = None
+        Path(companion).parent.mkdir(parents=True, exist_ok=True)
         write_text_atomic(companion, schematic)
         try:
             return write_text_atomic(path, text)
@@ -747,9 +769,10 @@ class FileManager:
                 if payload is not None
                 else None
             )
-        journal = path + ".transaction.json"
+        journal = transaction_path(path)
         if Path(journal).exists():
             raise FileAccessError("Есть незавершённая транзакция")
+        Path(journal).parent.mkdir(parents=True, exist_ok=True)
         write_text_atomic(journal, json.dumps(snapshots))
         try:
             yield
@@ -823,10 +846,14 @@ def _restore_transaction(path: str) -> None:
     Args:
         path: Путь документа, маркер которого уже захвачен.
     """
-    journal = path + ".transaction.json"
-    if not Path(journal).exists():
-        return
+    journal = transaction_path(path)
     allowed = [path, schematic_path(path), history_path(path)]
+    if not Path(journal).exists():
+        journal = path + ".transaction.json"
+        if not Path(journal).exists():
+            return
+        allowed = [path, str(Path(path).with_suffix(".sch.json")),
+                   str(Path(path).with_suffix(".history.json"))]
     try:
         data = json.loads(read_text(journal))
         if not isinstance(data, dict) or set(data) != set(allowed):

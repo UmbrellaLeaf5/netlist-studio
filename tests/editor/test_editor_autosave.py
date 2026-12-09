@@ -21,7 +21,6 @@ from src.editor.undo_stack import UndoStack
 
 HAS_QT = find_spec("PySide6") is not None
 DOCUMENT = str(Path("design", "example.net"))
-HISTORY = str(Path("design", "example.history.json"))
 SHA = "a" * 64
 
 
@@ -141,6 +140,7 @@ class AutosaveTest(unittest.TestCase):
             cls.app = QCoreApplication.instance() or QCoreApplication([])
 
     def setUp(self):
+        self.history = file_manager.history_path(DOCUMENT)
         self.model = Netlist()
         self.model.add_block("main")
         self.schematic = {"version": 1, "blocks": {"main": {}}}
@@ -210,7 +210,7 @@ class AutosaveTest(unittest.TestCase):
         self.assertEqual(self.calls.mock_calls, [
             call.get_state(),
             call.document(self.model, latest_schematic),
-            call.history(HISTORY, SHA),
+            call.history(self.history, SHA),
             call.saved(DOCUMENT),
         ])
 
@@ -224,7 +224,7 @@ class AutosaveTest(unittest.TestCase):
         self.assertEqual(self.calls.mock_calls, [
             call.get_state(),
             call.document(self.model, self.schematic),
-            call.history(HISTORY, SHA),
+            call.history(self.history, SHA),
             call.saved(DOCUMENT),
         ])
 
@@ -251,8 +251,8 @@ class AutosaveTest(unittest.TestCase):
     def test_real_autosave_restores_all_files_if_history_write_fails(self):
         folder = Path(self.enterContext(TemporaryDirectory())).resolve()
         path = folder / "demo.net"
-        schematic = folder / "demo.sch.json"
-        history = folder / "demo.history.json"
+        schematic = Path(file_manager.schematic_path(str(path)))
+        history = Path(file_manager.history_path(str(path)))
         serializer = Mock()
         serializer.serialize.return_value = "block main\nend\n"
         manager = file_manager.FileManager(Mock(), serializer)
@@ -284,7 +284,7 @@ class AutosaveTest(unittest.TestCase):
                          hashlib.sha256(path.read_bytes()).hexdigest())
         self.assertEqual(updated["schematic_sha256"],
                          hashlib.sha256(schematic.read_bytes()).hexdigest())
-        self.assertFalse((folder / "demo.net.transaction.json").exists())
+        self.assertFalse(Path(file_manager.transaction_path(str(path))).exists())
 
     def test_document_write_error_signals_failure_and_retries(self):
         self.service.enable()
@@ -299,7 +299,7 @@ class AutosaveTest(unittest.TestCase):
         self.manager.save.side_effect = None
         self.assertTrue(self.service.flush())
         self.assertEqual(self.calls.mock_calls[-2:],
-                         [call.history(HISTORY, SHA), call.saved(DOCUMENT)])
+                         [call.history(self.history, SHA), call.saved(DOCUMENT)])
 
     def test_history_write_error_prevents_success_and_retries_both_writes(self):
         self.stack.save.side_effect = OSError("история недоступна")
@@ -308,7 +308,7 @@ class AutosaveTest(unittest.TestCase):
         self.assertEqual(self.calls.mock_calls, [
             call.get_state(),
             call.document(self.model, self.schematic),
-            call.history(HISTORY, SHA),
+            call.history(self.history, SHA),
             call.failed("история недоступна"),
         ])
         self.calls.reset_mock()
@@ -317,7 +317,7 @@ class AutosaveTest(unittest.TestCase):
         self.assertEqual(self.calls.mock_calls, [
             call.get_state(),
             call.document(self.model, self.schematic),
-            call.history(HISTORY, SHA),
+            call.history(self.history, SHA),
             call.saved(DOCUMENT),
         ])
 
@@ -358,7 +358,7 @@ class AutosaveTest(unittest.TestCase):
         self.assertTrue(self.service.flush())
         self.assertTrue(self.service.flush())
         self.assertEqual(self.stack.save.call_args_list,
-                         [call(HISTORY, SHA), call(HISTORY, SHA)])
+                         [call(self.history, SHA), call(self.history, SHA)])
 
     def test_saved_callback_cannot_trigger_recursive_flush(self):
         nested = []

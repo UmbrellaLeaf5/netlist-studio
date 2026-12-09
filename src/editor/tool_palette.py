@@ -62,6 +62,7 @@ class ToolPalette(QToolBar):
         self.select_action = self._tool_action("Выделение", Tool.SELECT, "S")
         self.place_action = self._tool_action("Размещение", Tool.PLACE, "P")
         self.wire_action = self._tool_action("Соединение", Tool.WIRE, "N")
+        self.pan_action = self._tool_action("Перемещение", Tool.PAN, "M")
         self.select_action.setChecked(True)
         self._tools.triggered.connect(self._on_tool)
 
@@ -115,6 +116,7 @@ class ToolPalette(QToolBar):
             Tool.SELECT: self.select_action,
             Tool.PLACE: self.place_action,
             Tool.WIRE: self.wire_action,
+            Tool.PAN: self.pan_action,
         }.get(tool)
         if action is not None and not action.isChecked():
             action.setChecked(True)

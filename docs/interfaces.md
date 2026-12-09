@@ -637,8 +637,8 @@ class SaveResult:  path: str; sha256: str
 ```python
 def read_text(path: str) -> str
 def write_text_atomic(path: str, text: str) -> str      # возвращает sha256 записанного
-def schematic_path(path: str) -> str                     # a/b.net -> a/b.sch.json
-def history_path(path: str) -> str                       # a/b.net -> a/b.history.json
+def schematic_path(path: str) -> str                     # document.sch.json в каталоге данных
+def history_path(path: str) -> str                       # document.history.json там же
 def lock_path(path: str) -> str                          # a/b.net -> a/b.net.lock
 def file_sha256(path: str) -> str
 ```

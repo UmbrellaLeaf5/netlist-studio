@@ -56,6 +56,8 @@ class BlockList(QWidget):
 
     blockActivated = Signal(str)
     createRequested = Signal()
+    createPrimitiveRequested = Signal()
+    externalPinRequested = Signal(str)
     deleteRequested = Signal(str)
     copyRequested = Signal(str)
     moveRequested = Signal(str, int)
@@ -104,16 +106,18 @@ class BlockList(QWidget):
         self.primitives = _DragList("prim", self)
         self.primitives.setMinimumHeight(120)
         layout.addWidget(self.primitives, 1)
+        self.add_primitive_button = QPushButton("Новый примитив…", self)
+        self.add_primitive_button.clicked.connect(self.createPrimitiveRequested)
+        layout.addWidget(self.add_primitive_button)
 
         elements_label = QLabel("Элементы")
         elements_label.setStyleSheet("font-weight: 500;")
         layout.addWidget(elements_label)
 
         self.elements = _DragList("element", self)
-        self.elements.setMaximumHeight(76)
+        self.elements.setMaximumHeight(42)
         for kind, text in (
-            ("pin", "Внешний пин"),
-            ("ipin", "Пин инстанса"),
+            ("ipin", "Пин элемента"),
         ):
             item = QListWidgetItem(text)
             item.setData(Qt.UserRole, kind)
@@ -121,8 +125,17 @@ class BlockList(QWidget):
             self.elements.addItem(item)
         layout.addWidget(self.elements)
 
+        for side, text in (("left", "Входной внешний пин"),
+                           ("right", "Выходной внешний пин")):
+            button = QPushButton(text, self)
+            button.clicked.connect(
+                lambda _checked=False, side=side:
+                self.externalPinRequested.emit(side)
+            )
+            layout.addWidget(button)
+
         hint = QLabel(
-            "Перетащите блок, примитив или элемент на схему"
+            "Перетащите элемент или выберите внешний пин и щёлкните на схеме"
         )
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #667085; font-size: 11px;")

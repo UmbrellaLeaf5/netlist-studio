@@ -35,18 +35,17 @@ class FileFunctionsTest(unittest.TestCase):
         folder = self.enterContext(TemporaryDirectory())
         self.path = Path(folder, "demo.net")
 
-    def test_companion_paths_replace_only_the_netlist_suffix(self):
-        for name, expected in (
-            ("demo.net", ("demo.sch.json", "demo.history.json", "demo.net.lock")),
-            ("v2.demo.net", ("v2.demo.sch.json", "v2.demo.history.json",
-                             "v2.demo.net.lock")),
-        ):
-            with self.subTest(name=name):
-                path = str(self.path.with_name(name))
-                for function, filename in zip(
-                    (fm.schematic_path, fm.history_path, fm.lock_path), expected
-                ):
-                    self.assertEqual(function(path), str(self.path.with_name(filename)))
+    def test_companion_paths_use_a_separate_directory_per_document(self):
+        path = str(self.path)
+        other = str(self.path.parent / "other" / self.path.name)
+        schematic = Path(fm.schematic_path(path))
+        history = Path(fm.history_path(path))
+        journal = Path(fm.transaction_path(path))
+        for companion in (schematic, history, journal):
+            self.assertEqual(companion.parent, schematic.parent)
+            self.assertIn("app-data", companion.parts)
+        self.assertNotEqual(schematic.parent, Path(fm.schematic_path(other)).parent)
+        self.assertEqual(fm.lock_path(path), path + ".lock")
 
     def test_read_text_decodes_utf8_replaces_invalid_bytes_and_ignores_lock(self):
         self.path.write_bytes("схема\n".encode() + b"\xff\n")
@@ -209,6 +208,8 @@ class FileManagerTest(unittest.TestCase):
         self.path.write_text(NETLIST, encoding="ascii")
         companion = self.folder / "demo.sch.json"
         companion.write_text(json.dumps(SCHEMATIC), encoding="utf-8")
+        legacy_history = self.path.with_suffix(".history.json")
+        legacy_history.write_text("saved history", encoding="utf-8")
         for _ in range(2):
             result = self.manager.open(str(self.path))
             self.assertTrue(result.ok)
@@ -216,6 +217,10 @@ class FileManagerTest(unittest.TestCase):
                              (str(self.path), SCHEMATIC))
         self.parser.parse.assert_called_with(NETLIST, filename=str(self.path))
         self.assertEqual(self.manager.current_path, str(self.path))
+        self.assertEqual(Path(fm.schematic_path(str(self.path))).read_bytes(),
+                         companion.read_bytes())
+        self.assertEqual(Path(fm.history_path(str(self.path))).read_bytes(),
+                         legacy_history.read_bytes())
 
     def test_open_without_schematic_is_successful(self):
         self.path.write_text(NETLIST, encoding="ascii")
@@ -226,7 +231,8 @@ class FileManagerTest(unittest.TestCase):
 
     def test_damaged_schematic_yields_w701_and_keeps_document_open(self):
         self.path.write_text(NETLIST, encoding="ascii")
-        companion = self.folder / "demo.sch.json"
+        companion = Path(fm.schematic_path(str(self.path)))
+        companion.parent.mkdir(parents=True)
         for data in ("{", '{"version":2,"blocks":{}}'):
             with self.subTest(data=data):
                 companion.write_text(data, encoding="utf-8")
@@ -340,7 +346,7 @@ class FileManagerTest(unittest.TestCase):
         self.assertEqual(result.path, str(other))
         self.assertEqual(self.manager.current_path, str(other))
         self.assertEqual(other.read_bytes(), (NETLIST + "\n").encode())
-        self.assertEqual(json.loads(other.with_suffix(".sch.json").read_text(
+        self.assertEqual(json.loads(Path(fm.schematic_path(str(other))).read_text(
             encoding="utf-8")), SCHEMATIC)
         self.assertFalse(self.marker().exists())
         self.assertTrue(self.marker(other).exists())
@@ -348,7 +354,7 @@ class FileManagerTest(unittest.TestCase):
     def test_save_failure_keeps_previous_files_and_path(self):
         model = Netlist()
         self.manager.save(model, SCHEMATIC, str(self.path))
-        companion = self.path.with_suffix(".sch.json")
+        companion = Path(fm.schematic_path(str(self.path)))
         before = companion.read_bytes()
         self.serializer.serialize.return_value = "changed\n"
         write = fm.write_text_atomic
@@ -374,8 +380,8 @@ class FileManagerTest(unittest.TestCase):
     def test_transaction_commits_three_files_and_removes_journal(self):
         model = Netlist()
         self.manager.save(model, SCHEMATIC, str(self.path))
-        history = self.folder / "demo.history.json"
-        journal = self.folder / "demo.net.transaction.json"
+        history = Path(fm.history_path(str(self.path)))
+        journal = Path(fm.transaction_path(str(self.path)))
         self.serializer.serialize.return_value = NETLIST + "\n"
         new_schematic = {"version": 1, "blocks": {}}
 
@@ -386,7 +392,7 @@ class FileManagerTest(unittest.TestCase):
 
         self.assertFalse(journal.exists())
         self.assertEqual(self.path.read_bytes(), (NETLIST + "\n").encode())
-        companion = self.folder / "demo.sch.json"
+        companion = Path(fm.schematic_path(str(self.path)))
         self.assertEqual(json.loads(companion.read_bytes()), new_schematic)
         self.assertEqual(history.read_bytes(), b"new history")
         self.assertTrue(self.marker().exists())
@@ -394,9 +400,9 @@ class FileManagerTest(unittest.TestCase):
     def test_transaction_rolls_back_if_history_write_fails(self):
         model = Netlist()
         self.manager.save(model, SCHEMATIC, str(self.path))
-        companion = self.folder / "demo.sch.json"
-        history = self.folder / "demo.history.json"
-        journal = self.folder / "demo.net.transaction.json"
+        companion = Path(fm.schematic_path(str(self.path)))
+        history = Path(fm.history_path(str(self.path)))
+        journal = Path(fm.transaction_path(str(self.path)))
         old_schematic = companion.read_bytes()
         self.serializer.serialize.return_value = NETLIST + "\n"
 
@@ -413,12 +419,13 @@ class FileManagerTest(unittest.TestCase):
         self.assertTrue(self.manager.is_open)
 
     def test_next_open_recovers_the_previous_generation_from_journal(self):
-        companion = self.folder / "demo.sch.json"
-        history = self.folder / "demo.history.json"
+        Path(fm.transaction_path(str(self.path))).parent.mkdir(parents=True)
+        companion = Path(fm.schematic_path(str(self.path)))
+        history = Path(fm.history_path(str(self.path)))
         self.path.write_bytes(b"interrupted write")
         companion.write_bytes(b"interrupted")
         history.write_bytes(b"partial history")
-        journal = self.folder / "demo.net.transaction.json"
+        journal = Path(fm.transaction_path(str(self.path)))
         old_schematic = json.dumps(SCHEMATIC).encode("utf-8")
         journal.write_text(json.dumps({
             str(self.path): base64.b64encode(NETLIST.encode()).decode("ascii"),
@@ -434,10 +441,11 @@ class FileManagerTest(unittest.TestCase):
         self.assertFalse(journal.exists())
 
     def test_recovery_rejects_journal_for_an_unrelated_path(self):
+        Path(fm.transaction_path(str(self.path))).parent.mkdir(parents=True)
         self.path.write_bytes(NETLIST.encode())
         unrelated = self.folder / "another.net"
         unrelated.write_bytes(b"keep me")
-        journal = self.folder / "demo.net.transaction.json"
+        journal = Path(fm.transaction_path(str(self.path)))
         journal.write_text(json.dumps({str(unrelated): None}), encoding="utf-8")
         with self.assertRaises(fm.FileAccessError):
             self.manager.open(str(self.path))
@@ -446,12 +454,13 @@ class FileManagerTest(unittest.TestCase):
         self.assertFalse(self.manager.is_open)
 
     def test_corrupt_journal_cannot_partially_restore_document(self):
+        Path(fm.transaction_path(str(self.path))).parent.mkdir(parents=True)
         self.path.write_bytes(b"current netlist")
-        companion = self.folder / "demo.sch.json"
+        companion = Path(fm.schematic_path(str(self.path)))
         companion.write_bytes(b"current schematic")
-        history = self.folder / "demo.history.json"
+        history = Path(fm.history_path(str(self.path)))
         history.write_bytes(b"current history")
-        journal = self.folder / "demo.net.transaction.json"
+        journal = Path(fm.transaction_path(str(self.path)))
         journal.write_text(json.dumps({
             str(self.path): base64.b64encode(NETLIST.encode()).decode("ascii"),
             str(companion): "invalid base64!",

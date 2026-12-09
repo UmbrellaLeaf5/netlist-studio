@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from enum import Enum
+from heapq import heappop, heappush
 from typing import TYPE_CHECKING, Callable, Iterable
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
@@ -30,11 +31,12 @@ from PySide6.QtWidgets import (
     QGraphicsObject,
     QGraphicsPathItem,
     QGraphicsScene,
-    QGraphicsSimpleTextItem,
     QGraphicsView,
     QDialog,
     QInputDialog,
     QMenu,
+    QHBoxLayout,
+    QToolButton,
     QWidget,
 )
 
@@ -60,13 +62,23 @@ if TYPE_CHECKING:
 
 CheckFn = Callable[[NetlistView], list[Diagnostic]]
 ItemId = tuple[str, ...]
+WirePoint = tuple[float, float]
+WireObstacle = tuple[float, float, float, float]
 
 _UNKNOWN = SourceLoc(None, None)
 ELEMENT_MIME = "application/x-netlist-element"
 
 GRID = 20.0
+MIN_ZOOM = 0.15
+MAX_ZOOM = 4.0
+ZOOM_STEP = 1.2
 DEFAULT_SIZE = (170.0, 110.0)
 EXTERNAL_PIN_SIZE = (76.0, 30.0)
+WIRE_CLEARANCE = 16.0
+PIN_OUTWARD = {
+    "left": (-1, 0), "right": (1, 0),
+    "top": (0, -1), "bottom": (0, 1),
+}
 
 
 class Tool(Enum):
@@ -75,6 +87,7 @@ class Tool(Enum):
     SELECT = "select"
     PLACE = "place"
     WIRE = "wire"
+    PAN = "pan"
     # Совместимый синоним из ранней версии интерфейса.
     NET = "wire"
 
@@ -86,6 +99,7 @@ def _tool_name(tool: Tool) -> str:
         Tool.SELECT: "Выделение",
         Tool.PLACE: "Размещение",
         Tool.WIRE: "Соединение",
+        Tool.PAN: "Перемещение",
     }.get(tool, "Выделение")
 
 
@@ -626,6 +640,18 @@ class InstanceItem(QGraphicsObject):
             return QPointF(offset, 0.0)
         return QPointF(offset, height)
 
+    def preview_pin_position(
+        self, name: str, side: str, offset: float
+    ) -> QPointF:
+        """Сдвигает подпись и возвращает ту же позицию для кружка пина.
+
+        Меняется только представление. Холст запишет геометрию в документ
+        после отпускания кнопки мыши.
+        """
+        self._pin_geometry[name] = (side, offset)
+        self.update()
+        return self.pin_local(name)
+
     def boundingRect(self) -> QRectF:
         return QRectF(0.0, 0.0, self._size[0], self._size[1])
 
@@ -677,6 +703,18 @@ class InstanceItem(QGraphicsObject):
                            width * 0.4, 18.0),
                     Qt.AlignRight | Qt.AlignVCenter, name,
                 )
+            elif side in ("top", "bottom"):
+                # Центрируем подпись по пину. У углов сдвигаем её внутрь,
+                # чтобы имя целиком помещалось в прямоугольнике.
+                metrics = painter.fontMetrics()
+                label_width = min(width, metrics.horizontalAdvance(name) + 4)
+                label_height = metrics.height()
+                x = min(max(offset - label_width / 2, 0), width - label_width)
+                y = 6.0 if side == "top" else height - label_height - 6.0
+                painter.drawText(
+                    QRectF(x, y, label_width, label_height), Qt.AlignCenter,
+                    metrics.elidedText(name, Qt.ElideRight, int(label_width)),
+                )
 
 
 class InstancePinItem(QGraphicsObject):
@@ -720,41 +758,32 @@ class ExternalPinItem(QGraphicsObject):
         name: str,
         side: str,
         anchor: QPointF,
+        *,
+        free_position: bool = False,
     ) -> None:
         super().__init__()
         self.canvas = canvas
         self.block_name = block
         self.pin_name = name
         self.side = side
+        # У свободных пинов стрелки зеркальные, а точка подключения
+        # остаётся на прежней стороне, чтобы сохранённые цепи совпали.
+        self._points_right = (side == "left" if free_position else side == "right")
+        self._is_output = side == "right"
         self._width, self._height = EXTERNAL_PIN_SIZE
-        if side == "right":
-            self.setPos(anchor - QPointF(0.0, self._height / 2.0))
-        elif side == "left":
-            self.setPos(
-                anchor - QPointF(self._width, self._height / 2.0)
-            )
-        elif side == "top":
+        if side in ("top", "bottom"):
             self.setRotation(90)
-            self.setPos(anchor - QPointF(self._height / 2.0, self._width))
-        else:
-            self.setRotation(90)
-            self.setPos(anchor)
-        self.setFlags(
-            QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemIsMovable
-        )
+        self.setPos(anchor - self.anchor_scene())
+        # Положение меняет Canvas, чтобы одновременно обновить цепь.
+        self.setFlag(QGraphicsItem.ItemIsSelectable)
         self.setZValue(2)
-        self.setToolTip(name)
+        role = "Выход" if self._is_output else "Вход"
+        self.setToolTip(f"{role} · {name}")
 
     def anchor_scene(self) -> QPointF:
-        if self.side == "left":
-            return self.mapToScene(
-                QPointF(self._width, self._height / 2.0)
-            )
-        if self.side == "right":
-            return self.mapToScene(QPointF(0.0, self._height / 2.0))
-        return self.mapToScene(
-            QPointF(self._width / 2.0, self._height)
-        )
+        """Возвращает точку соединения на обращённом к блоку краю."""
+        x = self._width if self.side in ("left", "top") else 0.0
+        return self.mapToScene(QPointF(x, self._height / 2.0))
 
     def boundingRect(self) -> QRectF:
         return QRectF(0.0, 0.0, self._width, self._height)
@@ -763,7 +792,7 @@ class ExternalPinItem(QGraphicsObject):
         width, height = self._width, self._height
         painter.setRenderHint(QPainter.Antialiasing, True)
         path = QPainterPath()
-        if self.side == "right":
+        if self._points_right:
             path.moveTo(0.0, 0.0)
             path.lineTo(width - 10.0, 0.0)
             path.lineTo(width, height / 2.0)
@@ -776,14 +805,18 @@ class ExternalPinItem(QGraphicsObject):
             path.lineTo(10.0, height)
             path.lineTo(0.0, height / 2.0)
         path.closeSubpath()
-        painter.setBrush(QColor("#f2e8fb"))
-        painter.setPen(QPen(QColor("#7b3fa0"), 1.6))
+        fill, border, label = (
+            ("#e1f4ec", "#247257", "#174d3c") if self._is_output
+            else ("#f2e8fb", "#7b3fa0", "#4a245f")
+        )
+        painter.setBrush(QColor(fill))
+        painter.setPen(QPen(QColor(border), 1.6))
         painter.drawPath(path)
         if self.isSelected():
             painter.setBrush(Qt.NoBrush)
             painter.setPen(QPen(QColor("#e58a1f"), 2.0, Qt.DashLine))
             painter.drawRect(self.boundingRect().adjusted(-3, -3, 3, 3))
-        painter.setPen(QColor("#4a245f"))
+        painter.setPen(QColor(label))
         painter.setFont(QFont("Sans", 10))
         painter.drawText(self.boundingRect(), Qt.AlignCenter, self.pin_name)
 
@@ -817,6 +850,15 @@ class NetItem(QGraphicsPathItem):
             path.moveTo(x1, y1)
             path.lineTo(x2, y2)
         self.setPath(path)
+
+    def set_geometry(
+        self, segments: list[list[float]], junctions: list[list[float]]
+    ) -> None:
+        """Обновляет отображение цепи, в том числе при перетаскивании."""
+        self.segments = segments
+        self.junctions = junctions
+        self._update_path()
+        self.update()
 
     def shape(self) -> QPainterPath:
         stroker = QPainterPathStroker()
@@ -891,9 +933,14 @@ class Canvas(QGraphicsView):
         self._wire_start: tuple[str, PinRef | None] | None = None
         self._wire_start_net: str | None = None
         self._preview_item: QGraphicsPathItem | None = None
+        self._external_pin_side: str | None = None
+        self._pan_start = None
+        self._pan_button = Qt.NoButton
 
         self._scene = QGraphicsScene(self)
         self.setScene(self._scene)
+        # Нажатие на пин обрабатывает Canvas без захвата мыши сценой.
+        self.viewport().setMouseTracking(True)
         self.setRenderHint(QPainter.Antialiasing, True)
         self.setDragMode(QGraphicsView.RubberBandDrag)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
@@ -903,6 +950,9 @@ class Canvas(QGraphicsView):
         self._scene.selectionChanged.connect(self._on_scene_selection)
         self._scene.setSceneRect(QRectF(0.0, 0.0, 1200.0, 800.0))
         self.setCursor(Qt.ArrowCursor)
+        self._zoom_controls = self._build_zoom_controls()
+        self.setViewportMargins(0, self._zoom_controls.height() + 12, 0, 0)
+        self._position_zoom_controls()
 
         self._ensure_block_geometry(self._draft.block("main"))
         self._rebuild_scene(preserve_selection=False)
@@ -930,10 +980,85 @@ class Canvas(QGraphicsView):
         if self._undo_stack is not None:
             self._undo_stack.redo()
 
+    def _build_zoom_controls(self) -> QWidget:
+        """Создаёт отдельную строку кнопок над масштабируемой сценой."""
+        controls = QWidget(self)
+        layout = QHBoxLayout(controls)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        for label, tip, action in (
+            ("+", "Приблизить", lambda: self._zoom(ZOOM_STEP)),
+            ("−", "Отдалить", lambda: self._zoom(1 / ZOOM_STEP)),
+            ("Вся схема", "Уместить всю схему", self.fit_scheme),
+        ):
+            button = QToolButton(controls)
+            button.setText(label)
+            button.setToolTip(tip)
+            button.setAccessibleName(tip)
+            button.clicked.connect(action)
+            layout.addWidget(button)
+        controls.adjustSize()
+        return controls
+
+    def resizeEvent(self, event) -> None:
+        """Удерживает панель масштаба у правого верхнего угла."""
+        super().resizeEvent(event)
+        if hasattr(self, "_zoom_controls"):
+            self._position_zoom_controls()
+
+    def _position_zoom_controls(self) -> None:
+        """Выравнивает кнопки справа в зарезервированной полосе."""
+        controls = self._zoom_controls
+        viewport = self.viewport().geometry()
+        x = max(viewport.left(), viewport.right() - controls.width() - 5)
+        controls.move(x, viewport.top() - controls.height() - 6)
+
+    def wheelEvent(self, event) -> None:
+        """Масштабирует область вокруг указателя колеса мыши."""
+        delta = event.angleDelta().y() or event.pixelDelta().y()
+        if delta:
+            self._zoom(ZOOM_STEP ** (delta / 120), event.position().toPoint())
+            event.accept()
+        else:
+            super().wheelEvent(event)
+
+    def _zoom(self, factor: float, point=None) -> None:
+        """Ограничивает обычный зум и удерживает выбранную точку сцены."""
+        point = point if point is not None else self.viewport().rect().center()
+        anchor = self.mapToScene(point)
+        current = self.transform().m11()
+        target = min(MAX_ZOOM, max(min(MIN_ZOOM, current), current * factor))
+        if target == current:
+            return
+        self.setTransformationAnchor(QGraphicsView.NoAnchor)
+        self.scale(target / current, target / current)
+        center = self.mapToScene(self.viewport().rect().center())
+        self.centerOn(center + anchor - self.mapToScene(point))
+
+    def fit_scheme(self) -> None:
+        """Умещает элементы текущего блока, даже если схема очень большая."""
+        if not self._id_items:
+            self.resetTransform()
+            frame = self._geometry_for(self._current)["frame"]
+            self.centerOn(QRectF(*frame).center())
+            return
+        rect = QRectF()
+        for item in self._id_items.values():
+            rect = rect.united(item.sceneBoundingRect())
+        rect = rect.adjusted(-32, -32, 32, 32)
+        self.fitInView(rect, Qt.KeepAspectRatio)
+        current = self.transform().m11()
+        if current > MAX_ZOOM:
+            self.scale(MAX_ZOOM / current, MAX_ZOOM / current)
+        self.centerOn(rect.center())
+
     # ---- сетка -------------------------------------------------------
     def drawBackground(self, painter: QPainter, rect: QRectF) -> None:
         painter.fillRect(rect, QColor("#fcfcfc"))
         step = max(4.0, float(getattr(self, "grid_step", GRID)))
+        # На малом масштабе увеличиваем шаг, чтобы сетка не сливалась.
+        while step * self.transform().m11() < 6.0:
+            step *= 2
         left = int(rect.left()) - int(rect.left()) % int(step)
         top = int(rect.top()) - int(rect.top()) % int(step)
         minor = QPen(QColor("#ececec"), 0.0)
@@ -951,6 +1076,7 @@ class Canvas(QGraphicsView):
 
     # ---- работа с документом ----------------------------------------
     def new_document(self) -> None:
+        self._external_pin_side = None
         self._draft = EditorDraft.new_document()
         self._geometry = {}
         self._current = "main"
@@ -964,6 +1090,7 @@ class Canvas(QGraphicsView):
     def load_draft(
         self, raw: RawNetlist, schematic: dict | None
     ) -> None:
+        self._external_pin_side = None
         self._draft = EditorDraft.from_raw(raw)
         self._geometry = {}
         if isinstance(schematic, dict):
@@ -1218,6 +1345,9 @@ class Canvas(QGraphicsView):
                 tool = Tool(tool)
             except ValueError:
                 return
+        self._external_pin_side = None
+        if tool is not Tool.WIRE:
+            self._cancel_wire()
         self._tool = tool
         if self._palette is not None:
             self._palette.set_tool(tool)
@@ -1225,12 +1355,23 @@ class Canvas(QGraphicsView):
             self.setCursor(Qt.CrossCursor)
             self.setDragMode(QGraphicsView.NoDrag)
         elif tool is Tool.PLACE:
+            self.setCursor(Qt.CrossCursor)
+            self.setDragMode(QGraphicsView.NoDrag)
+        elif tool is Tool.PAN:
             self.setCursor(Qt.OpenHandCursor)
             self.setDragMode(QGraphicsView.NoDrag)
         else:
             self.setCursor(Qt.ArrowCursor)
             self.setDragMode(QGraphicsView.RubberBandDrag)
         self.statusMessage.emit(f"инструмент: {_tool_name(tool)}")
+
+    def start_external_pin_placement(self, side: str) -> None:
+        """Следующим щелчком размещает пин выбранного направления."""
+        self._cancel_wire()
+        self.set_tool(Tool.PLACE)
+        self._external_pin_side = side
+        self.setCursor(Qt.CrossCursor)
+        self.statusMessage.emit("Щёлкните на схеме, чтобы разместить пин")
 
     def selected(self) -> list[ItemId]:
         return [self._item_ids[item] for item in self._scene.selectedItems()
@@ -1310,25 +1451,29 @@ class Canvas(QGraphicsView):
     def _ensure_instance_pin_geometry(
         self, instance: DraftInstance, entry: dict, pin_geometry: dict
     ) -> None:
+        """Раскладывает новые выводы, сохраняя уже заданную геометрию.
+
+        У подсхемы стороны берутся из внешних пинов исходного блока.
+        Смещения распределяются по размеру корпуса экземпляра.
+        """
         pins = instance.pins()
-        size = entry.get("size", list(DEFAULT_SIZE))
-        height = float(size[1])
-        width = float(size[0])
-        sides: list[str] = []
+        width, height = entry.get("size", DEFAULT_SIZE)
         if instance.kind == "sub":
-            sides = ["left"] * len(pins)
+            source = self._geometry_for(instance.type_name).get("pins", {})
+            sides = [source.get(pin.name, {}).get("side", "left")
+                     for pin in pins]
         else:
             sides = ["left" if index % 2 == 0 else "right"
                      for index in range(len(pins))]
-        counts = {side: sides.count(side) for side in ("left", "right")}
-        used = {"left": 0, "right": 0}
+        counts = {side: sides.count(side) for side in set(sides)}
+        used = dict.fromkeys(counts, 0)
         for pin, side in zip(pins, sides):
+            used[side] += 1
             if pin.name in pin_geometry:
                 continue
-            used[side] += 1
-            offset = height * used[side] / (counts[side] + 1)
+            length = width if side in ("top", "bottom") else height
+            offset = length * used[side] / (counts[side] + 1)
             pin_geometry[pin.name] = {"side": side, "offset": offset}
-        _ = width
 
     def _pin_anchor(self, block: DraftBlock, ref: PinRef) -> QPointF | None:
         geometry = self._geometry_for(block.name)
@@ -1337,6 +1482,8 @@ class Canvas(QGraphicsView):
             data = geometry.get("pins", {}).get(ref.pin)
             if data is None:
                 return None
+            if "pos" in data:
+                return QPointF(*data["pos"])
             side = data.get("side", "left")
             offset = float(data.get("offset", 40.0))
             if side == "left":
@@ -1368,16 +1515,135 @@ class Canvas(QGraphicsView):
             return QPointF(x + offset, y)
         return QPointF(x + offset, y + height)
 
+    def _pin_exit(
+        self, block: DraftBlock, ref: PinRef, anchor: QPointF
+    ) -> QPointF:
+        """Отводит провод от корпуса инстанса или стрелки внешнего пина."""
+        geometry = self._geometry_for(block.name)
+        if ref.instance is None:
+            side = geometry["pins"][ref.pin].get("side", "left")
+            dx, dy = PIN_OUTWARD.get(side, PIN_OUTWARD["left"])
+            # Внешний пин подключается со стороны, обращённой внутрь блока.
+            return anchor - QPointF(dx * WIRE_CLEARANCE, dy * WIRE_CLEARANCE)
+        side = geometry["instances"][ref.instance]["pins"][ref.pin].get(
+            "side", "left"
+        )
+        dx, dy = PIN_OUTWARD.get(side, PIN_OUTWARD["left"])
+        return anchor + QPointF(dx * WIRE_CLEARANCE, dy * WIRE_CLEARANCE)
+
+    def _wire_obstacles(
+        self, block: DraftBlock, positions: dict[str, QPointF],
+        preview: tuple[PinRef, QPointF] | None = None,
+    ) -> list[WireObstacle]:
+        """Возвращает границы корпусов и пинов с учётом перетаскивания."""
+        geometry = self._geometry_for(block.name)
+        obstacles = []
+        for name, entry in geometry["instances"].items():
+            x, y = entry["pos"]
+            if name in positions:
+                x, y = positions[name].x(), positions[name].y()
+            width, height = entry.get("size", DEFAULT_SIZE)
+            obstacles.append((
+                x - WIRE_CLEARANCE, y - WIRE_CLEARANCE,
+                x + width + WIRE_CLEARANCE, y + height + WIRE_CLEARANCE,
+            ))
+        for pin in block.pins():
+            ref = PinRef(None, pin.name)
+            anchor = (preview[1] if preview and ref == preview[0]
+                      else self._pin_anchor(block, ref))
+            if anchor is not None:
+                side = geometry["pins"][pin.name].get("side", "left")
+                obstacles.append(self._external_pin_obstacle(anchor, side))
+        return obstacles
+
     @staticmethod
-    def _route_pair(first: QPointF, second: QPointF) -> list[list[float]]:
-        if abs(first.x() - second.x()) < 0.01:
-            return [[first.x(), first.y(), second.x(), second.y()]]
-        if abs(first.y() - second.y()) < 0.01:
-            return [[first.x(), first.y(), second.x(), second.y()]]
-        return [
-            [first.x(), first.y(), second.x(), first.y()],
-            [second.x(), first.y(), second.x(), second.y()],
+    def _external_pin_obstacle(anchor: QPointF, side: str) -> WireObstacle:
+        """Описывает габариты стрелки относительно точки подключения."""
+        dx, dy = PIN_OUTWARD.get(side, PIN_OUTWARD["left"])
+        length, thickness = EXTERNAL_PIN_SIZE
+        x, y = anchor.toTuple()
+        outer_x, outer_y = x + dx * length, y + dy * length
+        pad_x = WIRE_CLEARANCE + abs(dy) * thickness / 2
+        pad_y = WIRE_CLEARANCE + abs(dx) * thickness / 2
+        return (min(x, outer_x) - pad_x, min(y, outer_y) - pad_y,
+                max(x, outer_x) + pad_x, max(y, outer_y) + pad_y)
+
+    @staticmethod
+    def _wire_segment_clear(
+        first: WirePoint, second: WirePoint, obstacles: list[WireObstacle]
+    ) -> bool:
+        """Проверяет отрезок, разрешая идти вдоль границы отступа."""
+        x1, y1 = first
+        x2, y2 = second
+        for left, top, right, bottom in obstacles:
+            if x1 == x2 and left < x1 < right:
+                if max(min(y1, y2), top) < min(max(y1, y2), bottom):
+                    return False
+            if y1 == y2 and top < y1 < bottom:
+                if max(min(x1, x2), left) < min(max(x1, x2), right):
+                    return False
+        return True
+
+    def _route_wire_leg(
+        self, start: WirePoint, end: WirePoint, obstacles: list[WireObstacle]
+    ) -> list[list[float]]:
+        """Соединяет две точки ортогонально, по возможности обходя корпуса.
+
+        Для обычного изгиба хватает двух отрезков. При препятствии поиск
+        идёт по координатам его границ, поэтому путь сохраняет отступ.
+        Точку внутри зоны отступа можно использовать как явный излом.
+        """
+        obstacles = [
+            rect for rect in obstacles
+            if not any(rect[0] < x < rect[2] and rect[1] < y < rect[3]
+                       for x, y in (start, end))
         ]
+        for corner in ((end[0], start[1]), (start[0], end[1])):
+            if (self._wire_segment_clear(start, corner, obstacles)
+                    and self._wire_segment_clear(corner, end, obstacles)):
+                return [list(a + b) for a, b in ((start, corner),
+                                                (corner, end)) if a != b]
+        return self._find_wire_detour(start, end, obstacles)
+
+    def _find_wire_detour(
+        self, start: WirePoint, end: WirePoint, obstacles: list[WireObstacle]
+    ) -> list[list[float]]:
+        """Ищет кратчайший обход по вертикалям и горизонталям корпусов."""
+        xs = sorted({start[0], end[0], *(x for r in obstacles for x in r[::2])})
+        ys = sorted({start[1], end[1], *(y for r in obstacles for y in r[1::2])})
+        origin = (xs.index(start[0]), ys.index(start[1]))
+        goal = (xs.index(end[0]), ys.index(end[1]))
+        costs = {origin: 0.0}
+        parents = {}
+        queue = [(0.0, origin)]
+        while queue:
+            cost, node = heappop(queue)
+            if node == goal:
+                break
+            if cost != costs[node]:
+                continue
+            i, j = node
+            point = (xs[i], ys[j])
+            for ni, nj in ((i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)):
+                if not (0 <= ni < len(xs) and 0 <= nj < len(ys)):
+                    continue
+                neighbor = (ni, nj)
+                other = (xs[ni], ys[nj])
+                distance = abs(point[0] - other[0]) + abs(point[1] - other[1])
+                new_cost = cost + distance
+                if new_cost >= costs.get(neighbor, float("inf")):
+                    continue
+                if self._wire_segment_clear(point, other, obstacles):
+                    costs[neighbor] = new_cost
+                    parents[neighbor] = node
+                    heappush(queue, (new_cost, neighbor))
+        segments = []
+        node = goal
+        while node != origin:
+            i, j = node
+            node = parents[node]
+            segments.append([xs[node[0]], ys[node[1]], xs[i], ys[j]])
+        return segments[::-1]
 
     @staticmethod
     def _point_on_segment(
@@ -1407,50 +1673,52 @@ class Canvas(QGraphicsView):
         return refs
 
     def _route_refs(
-        self, block: DraftBlock, refs: list[PinRef]
+        self, block: DraftBlock, refs: list[PinRef],
+        preview: tuple[PinRef, QPointF] | None = None,
+        positions: dict[str, QPointF] | None = None,
     ) -> tuple[list[list[float]], list[list[float]]]:
-        """Построить ортогональную ломаную по пинам цепи.
-
-        Основная линия идёт горизонтально на уровне первого пина, а
-        остальные пины подключаются вертикальными ветками. Точка
-        соединения ставится там, где ветка врезается в линию не на её
-        конце. Так цепь с тремя и более пинами выглядит как дерево.
-        """
-
-        anchors: list[QPointF] = []
+        """Соединяет пины через точки выхода за пределами корпусов."""
+        positions = positions or {}
+        exits: list[QPointF] = []
+        segments: list[list[float]] = []
         for ref in refs:
             point = self._pin_anchor(block, ref)
             if point is None:
                 continue
-            if all(abs(point.x() - other.x()) > 0.01
-                   or abs(point.y() - other.y()) > 0.01
-                   for other in anchors):
-                anchors.append(point)
-        if len(anchors) < 2:
+            if preview is not None and ref == preview[0]:
+                point = preview[1]
+            if ref.instance in positions:
+                entry = self._geometry_for(block.name)["instances"][ref.instance]
+                point += positions[ref.instance] - QPointF(*entry["pos"])
+            exit_point = self._pin_exit(block, ref, point)
+            exits.append(exit_point)
+            if exit_point != point:
+                segments.append([point.x(), point.y(),
+                                 exit_point.x(), exit_point.y()])
+        if len(exits) < 2:
             return [], []
-        base = anchors[0]
-        xs = [point.x() for point in anchors]
-        x_min, x_max = min(xs), max(xs)
-        if abs(x_min - x_max) < 0.01:
-            ys = [point.y() for point in anchors]
-            return [[base.x(), min(ys), base.x(), max(ys)]], []
-
-        segments: list[list[float]] = [
-            [x_min, base.y(), x_max, base.y()]
-        ]
+        obstacles = self._wire_obstacles(block, positions, preview)
+        trunk: list[list[float]] = []
         junctions: list[list[float]] = []
-        branches: set[float] = set()
-        for point in anchors[1:]:
-            if abs(point.y() - base.y()) < 0.01:
-                continue
-            segments.append([
-                point.x(), base.y(), point.x(), point.y()
-            ])
-            branches.add(round(point.x(), 3))
-        for x in sorted(branches):
-            if x_min + 0.01 < x < x_max - 0.01:
-                junctions.append([x, round(base.y(), 3)])
-        return segments, junctions
+        for point in exits[1:]:
+            join = (
+                self._nearest_point_on_route(trunk, point) if trunk else exits[0]
+            )
+            branch = self._route_wire_leg(
+                point.toTuple(), join.toTuple(), obstacles
+            )
+            # Ветка может попасть в середину отрезка или в готовый угол.
+            joint = list(join.toTuple())
+            if branch and joint not in junctions:
+                degree = sum(
+                    2 if self._point_on_segment(join, s)
+                    else int(joint in (s[:2], s[2:]))
+                    for s in segments + trunk
+                )
+                if degree >= 2:
+                    junctions.append(joint)
+            trunk.extend(branch)
+        return segments + trunk, junctions
 
     def _rebuild_net_geometry(
         self, block: DraftBlock, name: str
@@ -1462,28 +1730,6 @@ class Canvas(QGraphicsView):
             "segments": segments,
             "junctions": junctions,
         }
-
-    @staticmethod
-    def _orthogonalize(points: list[QPointF]) -> tuple[
-        list[list[float]], list[list[float]]
-    ]:
-        segments: list[list[float]] = []
-        junctions: list[list[float]] = []
-        for first, second in zip(points, points[1:]):
-            if abs(first.x() - second.x()) < 0.01:
-                segments.append([first.x(), first.y(), second.x(), second.y()])
-            elif abs(first.y() - second.y()) < 0.01:
-                segments.append([first.x(), first.y(), second.x(), second.y()])
-            else:
-                corner = QPointF(second.x(), first.y())
-                segments.append(
-                    [first.x(), first.y(), corner.x(), corner.y()]
-                )
-                segments.append(
-                    [corner.x(), corner.y(), second.x(), second.y()]
-                )
-                junctions.append([corner.x(), corner.y()])
-        return segments, junctions
 
     def _snap(self, point: QPointF) -> QPointF:
         if not getattr(self, "snap_enabled", True):
@@ -1516,18 +1762,6 @@ class Canvas(QGraphicsView):
             return
         self._ensure_block_geometry(block)
         geometry = self._geometry_for(block.name)
-        frame = geometry.get("frame", self._default_frame())
-        self._scene.setSceneRect(
-            QRectF(frame[0], frame[1], frame[2], frame[3])
-        )
-
-        title = QGraphicsSimpleTextItem(block.name)
-        title.setFont(QFont("Sans", 12, QFont.Bold))
-        title.setBrush(QColor("#1f2933"))
-        title.setPos(frame[0] + 20.0, frame[1] + 16.0)
-        title.setZValue(5)
-        self._scene.addItem(title)
-
         for net in block.nets():
             net_data = geometry.get("nets", {}).get(net.name, {})
             item = NetItem(
@@ -1573,10 +1807,17 @@ class Canvas(QGraphicsView):
             item = ExternalPinItem(
                 self, block.name, pin.name,
                 str(data.get("side", "left")), anchor,
+                free_position="pos" in data,
             )
             self._scene.addItem(item)
             self._register(item, (block.name, "pin", pin.name))
 
+        # Рамка старого формата задаёт позиции старых пинов, но не границы
+        # редактора. После правок расширяем область вокруг содержимого.
+        bounds = self._scene.itemsBoundingRect().adjusted(
+            -1600, -1600, 1600, 1600
+        )
+        self._scene.setSceneRect(bounds.united(self._scene.sceneRect()))
         self._scene.blockSignals(False)
         for item_id in selected:
             item = self._id_items.get(tuple(item_id))
@@ -1605,6 +1846,16 @@ class Canvas(QGraphicsView):
         self._block_list.select(self._current)
 
     # ---- элементарные операции ----------------------------------------
+    def op_add_primitive(self, name: str, pins: list[str]) -> None:
+        """Добавляет определение в черновик и обновляет список элементов."""
+        self._draft.add_primitive(name, pins)
+        self._refresh()
+
+    def op_remove_primitive(self, name: str) -> None:
+        """Убирает определение при отмене команды создания."""
+        self._draft.remove_primitive(name)
+        self._refresh()
+
     def op_add_block(self, name: str, index: int) -> None:
         self._draft.add_block(name, index)
         self._ensure_block_geometry(self._draft.block(name))
@@ -1670,7 +1921,8 @@ class Canvas(QGraphicsView):
         self._refresh()
 
     def op_add_pin(
-        self, block: str, name: str, side: str, offset: float
+        self, block: str, name: str, side: str, offset: float,
+        pos: tuple[float, float] | None = None,
     ) -> None:
         target = self._draft.find_block(block)
         if target is None:
@@ -1680,6 +1932,8 @@ class Canvas(QGraphicsView):
         geometry.setdefault("pins", {})[name] = {
             "side": side, "offset": float(offset)
         }
+        if pos is not None:
+            geometry["pins"][name]["pos"] = list(pos)
         self._refresh()
 
     def op_remove_pin(self, block: str, name: str) -> dict:
@@ -1687,16 +1941,7 @@ class Canvas(QGraphicsView):
         if target is None:
             return {}
         geometry = self._geometry_for(block).get("pins", {})
-        snapshot = {
-            "block": block,
-            "name": name,
-            "side": geometry.get(name, {}).get("side", "left"),
-            "offset": geometry.get(name, {}).get("offset", 40.0),
-            "net": next(
-                (pin.net for pin in target.pins() if pin.name == name),
-                None,
-            ),
-        }
+        snapshot = self.pin_snapshot(block, name)
         target.remove_pin(name)
         geometry.pop(name, None)
         affected = {snapshot["net"]} if snapshot["net"] else set()
@@ -1715,6 +1960,10 @@ class Canvas(QGraphicsView):
             "side": snapshot.get("side", "left"),
             "offset": float(snapshot.get("offset", 40.0)),
         }
+        if "pos" in snapshot:
+            self._geometry_for(snapshot["block"])["pins"][snapshot["name"]][
+                "pos"
+            ] = list(snapshot["pos"])
         affected = {snapshot["net"]} if snapshot.get("net") else set()
         self._recompute_nets(target, affected)
         self._refresh()
@@ -1730,7 +1979,8 @@ class Canvas(QGraphicsView):
         self._refresh()
 
     def op_move_pin(
-        self, block: str, name: str, side: str, offset: float
+        self, block: str, name: str, side: str, offset: float,
+        pos: tuple[float, float] | None = None,
     ) -> None:
         target = self._draft.find_block(block)
         if target is None:
@@ -1738,6 +1988,8 @@ class Canvas(QGraphicsView):
         self._geometry_for(block).setdefault("pins", {})[name] = {
             "side": side, "offset": float(offset)
         }
+        if pos is not None:
+            self._geometry_for(block)["pins"][name]["pos"] = list(pos)
         affected = {
             pin.net for pin in target.pins()
             if pin.name == name and pin.net is not None
@@ -2226,6 +2478,7 @@ class Canvas(QGraphicsView):
             "name": name,
             "side": data.get("side", "left"),
             "offset": float(data.get("offset", 40.0)),
+            **({"pos": list(data["pos"])} if "pos" in data else {}),
             "net": next(
                 (pin.net for pin in target.pins() if pin.name == name), None
             ),
@@ -2302,13 +2555,30 @@ class Canvas(QGraphicsView):
         return None
 
     def mousePressEvent(self, event) -> None:
+        button = event.button()
+        point = event.position().toPoint()
+        if self._tool is Tool.PAN and button in (Qt.LeftButton, Qt.MiddleButton):
+            self._pan_start = point
+            self._pan_button = button
+            self.viewport().setCursor(Qt.ClosedHandCursor)
+            event.accept()
+            return
+        if event.button() == Qt.LeftButton and self._external_pin_side:
+            kind = "pin_in" if self._external_pin_side == "left" else "pin_out"
+            self.place_element(kind, "", self.mapToScene(event.position().toPoint()))
+            self.set_tool(Tool.SELECT)
+            event.accept()
+            return
         if event.button() == Qt.LeftButton and self._tool is Tool.WIRE:
             position = event.position().toPoint()
             item = self.itemAt(position)
             self._wire_click(self.mapToScene(position), item)
             event.accept()
             return
-        if event.button() == Qt.LeftButton and self._tool is Tool.SELECT:
+        if button == Qt.LeftButton and self._tool is not Tool.SELECT:
+            event.accept()
+            return
+        if event.button() == Qt.LeftButton:
             item = self.itemAt(event.position().toPoint())
             pin = self._pin_ref_for(item) if item is not None else None
             if pin is not None:
@@ -2323,6 +2593,8 @@ class Canvas(QGraphicsView):
                         "old": self.pin_snapshot(
                             item.block_name, item.pin_name
                         ),
+                        "start": self.mapToScene(event.position().toPoint()),
+                        "item_pos": item.pos(),
                         "new": None,
                     }
                 elif isinstance(item, InstancePinItem):
@@ -2349,7 +2621,17 @@ class Canvas(QGraphicsView):
             }
 
     def mouseReleaseEvent(self, event) -> None:
+        if event.button() == self._pan_button and self._pan_start is not None:
+            self._pan_start = None
+            self._pan_button = Qt.NoButton
+            self.viewport().unsetCursor()
+            event.accept()
+            return
         if self._pin_drag is not None and event.button() == Qt.LeftButton:
+            if self._pin_drag["kind"] == "pin":
+                self._update_pin_drag(
+                    self.mapToScene(event.position().toPoint())
+                )
             self._finish_pin_drag()
             event.accept()
             return
@@ -2373,6 +2655,7 @@ class Canvas(QGraphicsView):
             ))
         self._drag_start = {}
         if not moves or self._undo_stack is None:
+            self._rebuild_scene(preserve_selection=True)
             return
         if len(moves) > 1:
             self._undo_stack.begin_macro("Переместить объекты")
@@ -2384,6 +2667,20 @@ class Canvas(QGraphicsView):
             self._undo_stack.end_macro()
 
     def mouseMoveEvent(self, event) -> None:
+        if self._pan_start is not None:
+            point = event.position().toPoint()
+            center = self.mapToScene(
+                self.viewport().rect().center() + self._pan_start - point
+            )
+            self._pan_start = point
+            margin = 2 * max(self.viewport().width(), self.viewport().height())
+            margin /= self.transform().m11()
+            area = QRectF(center.x() - margin, center.y() - margin,
+                          2 * margin, 2 * margin)
+            self._scene.setSceneRect(self._scene.sceneRect().united(area))
+            self.centerOn(center)
+            event.accept()
+            return
         if self._pin_drag is not None:
             self._update_pin_drag(self.mapToScene(event.position().toPoint()))
             event.accept()
@@ -2392,6 +2689,25 @@ class Canvas(QGraphicsView):
             position = self._snap(self.mapToScene(event.position().toPoint()))
             self._update_preview(position)
         super().mouseMoveEvent(event)
+        if self._drag_start:
+            self._preview_instance_routes()
+
+    def _preview_instance_routes(self) -> None:
+        """Использует позиции объектов Qt до фиксации перемещения."""
+        block = self._draft.block(self._current)
+        positions = {
+            item.instance_name: item.pos()
+            for item in self._drag_start if item.scene() is self._scene
+        }
+        names = set()
+        for name in positions:
+            names.update(self._nets_of_instance(block.instance(name)))
+        for name in names:
+            item = self._id_items.get((block.name, "net", name))
+            if isinstance(item, NetItem):
+                item.set_geometry(*self._route_refs(
+                    block, self._net_pin_refs(block, name), positions=positions
+                ))
 
     def mouseDoubleClickEvent(self, event) -> None:
         item_id = self._id_at(event.position().toPoint())
@@ -2413,6 +2729,10 @@ class Canvas(QGraphicsView):
         super().mouseDoubleClickEvent(event)
 
     def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key_Escape and self._external_pin_side:
+            self.set_tool(Tool.SELECT)
+            event.accept()
+            return
         if event.key() == Qt.Key_Escape:
             self._cancel_wire()
             event.accept()
@@ -2435,23 +2755,7 @@ class Canvas(QGraphicsView):
             return
         item = drag["item"]
         if drag["kind"] == "pin":
-            frame = self._geometry_for(drag["block"]).get(
-                "frame", self._default_frame()
-            )
-            side = drag["old"].get("side", "left")
-            if side not in ("left", "right"):
-                side = "left"
-            offset = min(max(scene_pos.y() - frame[1], 12.0),
-                         frame[3] - 12.0)
-            width, height = EXTERNAL_PIN_SIZE
-            if side == "left":
-                anchor = QPointF(frame[0] + 80.0, frame[1] + offset)
-                item.setPos(anchor - QPointF(width, height / 2.0))
-            else:
-                anchor = QPointF(frame[0] + frame[2] - 80.0,
-                                 frame[1] + offset)
-                item.setPos(anchor - QPointF(0.0, height / 2.0))
-            drag["new"] = {"side": side, "offset": offset}
+            self._update_external_pin_drag(drag, scene_pos)
             return
 
         parent = item.parentItem()
@@ -2469,29 +2773,59 @@ class Canvas(QGraphicsView):
         }
         side = min(distances, key=distances.get)
         offset = y if side in ("left", "right") else x
-        if side == "left":
-            item.setPos(QPointF(0.0, offset))
-        elif side == "right":
-            item.setPos(QPointF(width, offset))
-        elif side == "top":
-            item.setPos(QPointF(offset, 0.0))
-        else:
-            item.setPos(QPointF(offset, height))
+        item.setPos(parent.preview_pin_position(drag["name"], side, offset))
         drag["new"] = {"side": side, "offset": offset}
+
+    def _update_external_pin_drag(self, drag: dict, scene_pos: QPointF) -> None:
+        """Показывает новое положение и провод до записи команды в историю.
+
+        Смещение считается от точки захвата мышью, чтобы пин не прыгал
+        к курсору. Геометрия документа меняется только при отпускании.
+        """
+        old = drag["old"]
+        side, old_offset = old["side"], old["offset"]
+        delta = scene_pos - drag["start"]
+        block = self._draft.block(drag["block"])
+        ref = PinRef(None, drag["name"])
+        anchor = self._pin_anchor(block, ref)
+        moved = self._snap(anchor + delta) if not delta.isNull() else anchor
+        shift = moved - anchor
+        drag["item"].setPos(drag["item_pos"] + shift)
+        drag["new"] = {"side": side, "offset": old_offset, "pos": moved.toTuple()}
+
+        net = old["net"]
+        net_item = self._id_items.get((drag["block"], "net", net))
+        if not isinstance(net_item, NetItem):
+            return
+        if shift.isNull():
+            route = self._geometry_for(drag["block"])["nets"][net]
+            net_item.set_geometry(route["segments"], route["junctions"])
+            return
+        segments, junctions = self._route_refs(
+            block, self._net_pin_refs(block, net), (ref, moved)
+        )
+        net_item.set_geometry(segments, junctions)
 
     def _finish_pin_drag(self) -> None:
         drag = self._pin_drag
         self._pin_drag = None
-        if drag is None or self._undo_stack is None:
+        if drag is None:
             return
         new = drag.get("new")
         old = drag["old"]
-        if not new:
+        if self._undo_stack is None or not new:
             self._rebuild_scene(preserve_selection=True)
             return
-        if abs(float(new["offset"]) - float(
-            old.get("offset", 0.0)
-        )) < 0.01 and new["side"] == old.get("side"):
+        if drag["kind"] == "pin":
+            ref = PinRef(None, drag["name"])
+            anchor = self._pin_anchor(self._draft.block(drag["block"]), ref)
+            unchanged = anchor == QPointF(*new["pos"])
+        else:
+            unchanged = (
+                abs(new["offset"] - old["offset"]) < 0.01
+                and new["side"] == old["side"]
+            )
+        if unchanged:
             self._rebuild_scene(preserve_selection=True)
             return
         if drag["kind"] == "pin":
@@ -2499,6 +2833,7 @@ class Canvas(QGraphicsView):
                 drag["block"], drag["name"],
                 old.get("side", "left"), float(old.get("offset", 0.0)),
                 new["side"], float(new["offset"]),
+                old_pos=old.get("pos"), new_pos=new["pos"],
             ))
         else:
             self._undo_stack.push(MoveInstancePinCommand(
@@ -2512,20 +2847,12 @@ class Canvas(QGraphicsView):
         item_id = self._id_at(event.pos())
         if item_id is None:
             menu = QMenu(self)
-            add_pin = menu.addAction("Добавить внешний пин")
+            add_input = menu.addAction("Входной внешний пин")
+            add_output = menu.addAction("Выходной внешний пин")
             action = menu.exec(event.globalPos())
-            if action is add_pin and self._undo_stack is not None:
-                point = self._snap(self.mapToScene(event.pos()))
-                frame = self._geometry_for(self._current).get(
-                    "frame", self._default_frame()
-                )
-                side = ("left" if point.x() < frame[0] + frame[2] / 2
-                        else "right")
-                offset = point.y() - frame[1]
-                self._undo_stack.push(AddPinCommand(
-                    self._current, self._unique_pin_name(self._current),
-                    side, offset,
-                ))
+            if action in (add_input, add_output):
+                kind = "pin_in" if action is add_input else "pin_out"
+                self.place_element(kind, "", self.mapToScene(event.pos()))
             event.accept()
             return
         if not self._id_items[item_id].isSelected():
@@ -2578,7 +2905,7 @@ class Canvas(QGraphicsView):
                 (point.x(), point.y()),
             ))
             return
-        if kind == "pin":
+        if kind in ("pin", "pin_in", "pin_out"):
             name = self._unique_pin_name(self._current)
             block = self._draft.find_block(self._current)
             if block is None:
@@ -2586,11 +2913,12 @@ class Canvas(QGraphicsView):
             frame = self._geometry_for(self._current).get(
                 "frame", self._default_frame()
             )
-            side = "left" if point.x() < frame[0] + frame[2] / 2 else "right"
-            offset = (point.y() - frame[1] if side == "left"
-                      else point.y() - frame[1])
+            side = {"pin_in": "left", "pin_out": "right"}.get(kind)
+            if side is None:
+                side = "left" if point.x() < frame[0] + frame[2] / 2 else "right"
+            offset = point.y() - frame[1]
             self._undo_stack.push(AddPinCommand(
-                self._current, name, side, offset
+                self._current, name, side, offset, point.toTuple()
             ))
             return
         if kind == "ipin":
@@ -2666,12 +2994,15 @@ class Canvas(QGraphicsView):
                     return
                 self._wire_start = (self._current, pin)
                 self._wire_start_net = self._net_of_ref(pin)
-                self._wire_points = [anchor]
+                exit_point = self._pin_exit(
+                    self._draft.block(self._current), pin, anchor
+                )
+                self._wire_points = [exit_point]
                 self.statusMessage.emit("цепь: выберите второй пин или щёлкните для излома")
             elif net_item is not None:
                 self._wire_start = (self._current, None)
                 self._wire_start_net = net_item.net_name
-                self._wire_points = [self._snap(point)]
+                self._wire_points = [self._nearest_point(net_item, point)]
             else:
                 self._wire_points = [self._snap(point)]
             self._update_preview(self._snap(point))
@@ -2690,7 +3021,8 @@ class Canvas(QGraphicsView):
             )
             if net_name is None and start_ref is not None:
                 net_name = self._net_of_ref(start_ref)
-            points = self._wire_points + [anchor]
+            exit_point = self._pin_exit(self._draft.block(block_name), pin, anchor)
+            points = self._wire_points + [exit_point]
             self._finish_wire(block_name, net_name, points, [start_ref, pin])
             return
 
@@ -2731,9 +3063,16 @@ class Canvas(QGraphicsView):
 
     @staticmethod
     def _nearest_point(item: NetItem, point: QPointF) -> QPointF:
+        return Canvas._nearest_point_on_route(item.segments, point)
+
+    @staticmethod
+    def _nearest_point_on_route(
+        segments: list[list[float]], point: QPointF
+    ) -> QPointF:
+        """Проецирует точку на ближайший отрезок существующего провода."""
         best = point
         best_distance = float("inf")
-        for x1, y1, x2, y2 in item.segments:
+        for x1, y1, x2, y2 in segments:
             if abs(y1 - y2) < 0.01:
                 x = min(max(point.x(), min(x1, x2)), max(x1, x2))
                 candidate = QPointF(x, y1)
@@ -2783,8 +3122,15 @@ class Canvas(QGraphicsView):
                 self.net_snapshot(block, net_name, pin_refs),
             ))
         else:
-            segments, junctions = self._orthogonalize(points)
-            geometry = {"segments": segments, "junctions": junctions}
+            segments = self._route_wire_points(target, points)
+            # Короткие участки от пинов до точек выхода идут через отступ.
+            for ref in pin_refs:
+                anchor = self._pin_anchor(target, ref)
+                if anchor is not None:
+                    end = self._pin_exit(target, ref, anchor)
+                    if anchor != end:
+                        segments.append(list(anchor.toTuple() + end.toTuple()))
+            geometry = {"segments": segments, "junctions": []}
             self._undo_stack.push(AddNetCommand(
                 block, net_name, geometry, pin_refs
             ))
@@ -2795,7 +3141,13 @@ class Canvas(QGraphicsView):
         if not self._wire_points:
             return
         points = self._wire_points + [cursor]
-        segments, _junctions = self._orthogonalize(points)
+        block = self._draft.block(self._current)
+        start_ref = self._wire_start[1] if self._wire_start else None
+        segments = self._route_wire_points(block, points)
+        if start_ref is not None:
+            anchor = self._pin_anchor(block, start_ref)
+            if anchor is not None:
+                segments.append(list(anchor.toTuple() + points[0].toTuple()))
         path = QPainterPath()
         for x1, y1, x2, y2 in segments:
             path.moveTo(x1, y1)
@@ -2808,6 +3160,19 @@ class Canvas(QGraphicsView):
             self._preview_item.setZValue(20)
             self._scene.addItem(self._preview_item)
         self._preview_item.setPath(path)
+
+    def _route_wire_points(
+        self, block: DraftBlock, points: list[QPointF]
+    ) -> list[list[float]]:
+        """Проводит маршрут через заданные пользователем точки изгиба."""
+        obstacles = self._wire_obstacles(block, {})
+        return [
+            segment
+            for first, second in zip(points, points[1:])
+            for segment in self._route_wire_leg(
+                first.toTuple(), second.toTuple(), obstacles
+            )
+        ]
 
     def _cancel_wire(self) -> None:
         self._wire_points = []
@@ -3103,6 +3468,42 @@ def _pos(value) -> tuple[float, float]:
     if isinstance(value, (list, tuple)) and len(value) >= 2:
         return (float(value[0]), float(value[1]))
     return (0.0, 0.0)
+
+
+@register_command
+class AddPrimitiveCommand(CanvasCommand):
+    """Хранит определение примитива для отмены, повтора и записи истории.
+
+    Attributes:
+        name: Имя создаваемого типа.
+        pins: Имена выводов в порядке объявления.
+        text: Подпись действия в интерфейсе истории.
+    """
+
+    type_name = "add_primitive"
+
+    def __init__(self, name: str, pins: list[str]) -> None:
+        """Запоминает имя и копию списка выводов для повторного создания."""
+        self.name = name
+        self.pins = list(pins)
+        self.text = f"Добавить примитив {name}"
+
+    def redo(self, canvas: Canvas) -> None:
+        """Добавляет определение в черновик холста."""
+        canvas.op_add_primitive(self.name, self.pins)
+
+    def undo(self, canvas: Canvas) -> None:
+        """Удаляет определение после отмены последующих действий."""
+        canvas.op_remove_primitive(self.name)
+
+    def to_dict(self) -> dict:
+        """Возвращает имя и выводы для файла истории."""
+        return {"type": self.type_name, "name": self.name, "pins": self.pins}
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "AddPrimitiveCommand":
+        """Восстанавливает команду из записи истории."""
+        return cls(data["name"], data["pins"])
 
 
 @register_command
@@ -3471,17 +3872,19 @@ class AddPinCommand(CanvasCommand):
     type_name = "add_pin"
 
     def __init__(
-        self, block: str, name: str, side: str, offset: float
+        self, block: str, name: str, side: str, offset: float,
+        pos: tuple[float, float] | None = None,
     ) -> None:
         self.block = block
         self.name = name
         self.side = side
         self.offset = float(offset)
+        self.pos = pos
         self.text = f"Добавить внешний пин {name}"
 
     def redo(self, canvas: Canvas) -> None:
         canvas.op_add_pin(
-            self.block, self.name, self.side, self.offset
+            self.block, self.name, self.side, self.offset, self.pos
         )
 
     def undo(self, canvas: Canvas) -> None:
@@ -3492,6 +3895,7 @@ class AddPinCommand(CanvasCommand):
             "type": self.type_name, "block": self.block,
             "name": self.name, "side": self.side,
             "offset": self.offset,
+            "pos": self.pos,
         }
 
     @classmethod
@@ -3500,6 +3904,7 @@ class AddPinCommand(CanvasCommand):
             str(data["block"]), str(data["name"]),
             str(data.get("side", "left")),
             float(data.get("offset", 40.0)),
+            _pos(data["pos"]) if data.get("pos") is not None else None,
         )
 
 
@@ -3561,6 +3966,8 @@ class MovePinCommand(CanvasCommand):
         self, block: str, name: str,
         old_side: str, old_offset: float,
         new_side: str, new_offset: float,
+        *, old_pos: tuple[float, float] | None = None,
+        new_pos: tuple[float, float] | None = None,
     ) -> None:
         self.block = block
         self.name = name
@@ -3568,16 +3975,18 @@ class MovePinCommand(CanvasCommand):
         self.old_offset = float(old_offset)
         self.new_side = new_side
         self.new_offset = float(new_offset)
+        self.old_pos = old_pos
+        self.new_pos = new_pos
         self.text = f"Переместить пин {name}"
 
     def redo(self, canvas: Canvas) -> None:
         canvas.op_move_pin(
-            self.block, self.name, self.new_side, self.new_offset
+            self.block, self.name, self.new_side, self.new_offset, self.new_pos
         )
 
     def undo(self, canvas: Canvas) -> None:
         canvas.op_move_pin(
-            self.block, self.name, self.old_side, self.old_offset
+            self.block, self.name, self.old_side, self.old_offset, self.old_pos
         )
 
     def merge_with(self, other: CanvasCommand) -> bool:
@@ -3587,6 +3996,7 @@ class MovePinCommand(CanvasCommand):
             return False
         self.new_side = other.new_side
         self.new_offset = other.new_offset
+        self.new_pos = other.new_pos
         return True
 
     def to_dict(self) -> dict:
@@ -3595,6 +4005,7 @@ class MovePinCommand(CanvasCommand):
             "name": self.name, "old_side": self.old_side,
             "old_offset": self.old_offset, "new_side": self.new_side,
             "new_offset": self.new_offset,
+            "old_pos": self.old_pos, "new_pos": self.new_pos,
         }
 
     @classmethod
@@ -3605,6 +4016,8 @@ class MovePinCommand(CanvasCommand):
             float(data.get("old_offset", 40.0)),
             str(data.get("new_side", "left")),
             float(data.get("new_offset", 40.0)),
+            old_pos=_pos(data["old_pos"]) if data.get("old_pos") else None,
+            new_pos=_pos(data["new_pos"]) if data.get("new_pos") else None,
         )
 
 

@@ -17,7 +17,7 @@ from unittest.mock import Mock
 import pytest
 from PySide6.QtCore import QCoreApplication, QObject, QSettings, Signal
 from PySide6.QtGui import QAction, QKeySequence, QShortcutEvent
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QDialog, QLineEdit, QMessageBox
 
 from src.core.model import Diagnostic, Severity, SourceLoc
 from src.core.parser import NetlistParser, ParseResult, RawNetlist
@@ -26,6 +26,7 @@ from src.editor.canvas import (
     AddInstanceCommand,
     MoveInstanceCommand,
 )
+from src.editor.file_manager import history_path, schematic_path
 from tests.core.fakes import make_syntax_module, replaced_modules
 
 
@@ -78,6 +79,42 @@ def window(qtbot, tmp_path, monkeypatch):
     qtbot.addWidget(widget, before_close_func=close_without_dialog)
     monkeypatch.setattr(widget, "_error", Mock())
     return widget
+
+
+def test_new_primitive_from_panel_can_be_placed_and_saved(
+    window, tmp_path, monkeypatch
+):
+    """Проверяет добавление типа из диалога в новый документ и его запись."""
+    attempts = iter([("resistor", "p1 p1"), ("resistor", "p1, p2")])
+
+    def enter_definition(dialog):
+        for field, value in zip(dialog.findChildren(QLineEdit), next(attempts)):
+            field.setText(value)
+        return QDialog.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", enter_definition)
+    window.block_list.add_primitive_button.click()
+
+    window._error.assert_called_once()
+    assert window.undo_stack.count == 1
+    primitives = window.block_list.primitives
+    assert primitives.item(0).text() == "resistor"
+    window.undo_stack.undo()
+    assert primitives.count() == 0
+    window.undo_stack.redo()
+    window.undo_stack.push(
+        AddInstanceCommand("main", "r1", "prim", "resistor", (120, 160))
+    )
+    instance = window.canvas.draft.block("main").instance("r1")
+    assert [pin.name for pin in instance.pins()] == ["p1", "p2"]
+
+    path = tmp_path / "custom.net"
+    assert window.save_document_as(str(path))
+    assert "primitive resistor p1 p2" in path.read_text(encoding="utf-8")
+    window.new_document()
+    assert window.open_document(str(path))
+    assert window.undo_stack.count == 2
+    assert primitives.item(0).text() == "resistor"
 
 
 def test_save_on_existing_path_persists_changes_and_history(window, tmp_path):
@@ -297,8 +334,8 @@ def test_save_as_writes_logical_and_geometric_document(window, tmp_path):
 
     assert window.fm.current_path == str(path)
     assert "block main" in path.read_text(encoding="utf-8")
-    assert (tmp_path / "saved.sch.json").is_file()
-    assert (tmp_path / "saved.history.json").is_file()
+    assert Path(schematic_path(str(path))).is_file()
+    assert Path(history_path(str(path))).is_file()
     assert window.autosave.enabled
 
 

@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QTimer, Qt
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -23,6 +24,8 @@ from PySide6.QtWidgets import (
 
 from .process_runner import ProcessRunner
 from .settings import Settings
+
+_APP_ICON = Path(__file__).resolve().parents[2] / "assets" / "logo.svg"
 
 
 class MainWindow(QMainWindow):
@@ -45,6 +48,7 @@ class MainWindow(QMainWindow):
         self._runner = runner
         self._exit_requested = False
         self.setWindowTitle("Нетлист")
+        self.setWindowIcon(QIcon(str(_APP_ICON)))
         self.resize(340, 240)
         self._build_ui()
         self._restore_geometry()
@@ -147,6 +151,13 @@ def main(argv: list[str] | None = None) -> int:
     """
     if QApplication.instance() is not None:
         raise RuntimeError("QApplication уже существует; создайте MainWindow.")
+    if sys.platform == "win32":
+        from ctypes import windll
+
+        # Windows группирует окно под значком приложения вместо Python.
+        windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "NetlistStudio.Shell"
+        )
     arguments = list(sys.argv if argv is None else argv)
     app = QApplication(arguments or ["netlist-shell"])
     app.setOrganizationName("Netlist")
@@ -154,6 +165,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = Settings()
     runner = ProcessRunner(settings)
     window = MainWindow(settings, runner)
+    app.setWindowIcon(window.windowIcon())
     window.show()
     # Ссылки на window и runner живут до возвращения exec(): сборщик мусора
     # не должен уничтожить владельца QProcess во время обработки событий.
