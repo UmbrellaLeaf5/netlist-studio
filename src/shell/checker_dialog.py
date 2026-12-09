@@ -11,6 +11,8 @@ import re
 import shlex
 from pathlib import Path
 
+from src.ui_theme import DARK_STYLE
+
 try:
     from PySide6.QtCore import Qt, Signal
     from PySide6.QtGui import QFontDatabase
@@ -131,9 +133,10 @@ if _QT_AVAILABLE:
             self._settings = settings
             self._running = False
             self.setWindowTitle("Запуск чекера")
+            self.setStyleSheet(DARK_STYLE)
             self.setModal(False)
             self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
-            self.resize(760, 720)
+            self.resize(940, 740)
             self._create_fields()
             self._build_ui()
             self.set_state(settings.checker_dialog_state())
@@ -261,54 +264,62 @@ if _QT_AVAILABLE:
                 widget.setObjectName(f"check_{name}")
 
         def _build_ui(self) -> None:
-            """Собрать форму без внешних .ui, иконок и генерируемых ресурсов."""
+            """Размещает параметры, вывод и команды в отдельных областях."""
             root = QVBoxLayout(self)
+            root.setContentsMargins(16, 16, 16, 16)
             self._options = self._make_options()
             scroll = QScrollArea(self)
             scroll.setWidgetResizable(True)
             scroll.setWidget(self._options)
             root.addWidget(scroll, 3)
-            root.addWidget(QLabel("Вывод чекера:", self))
-            self._output = QPlainTextEdit(self)
+            output_panel = QGroupBox("Вывод чекера", self)
+            output_layout = QVBoxLayout(output_panel)
+            self._output = QPlainTextEdit(output_panel)
             self._output.setObjectName("checker_output")
             self._output.setReadOnly(True)
             self._output.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
             self._output.setFont(
                 QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
             )
-            root.addWidget(self._output, 2)
+            output_layout.addWidget(self._output)
+            root.addWidget(output_panel, 2)
             self._result = QLabel("Проверка ещё не запускалась.", self)
             self._result.setObjectName("checker_result")
             self._result.setWordWrap(True)
             self._result.setTextFormat(Qt.TextFormat.PlainText)
-            root.addWidget(self._result)
-            root.addLayout(self._make_buttons())
+            footer = self._make_buttons()
+            footer.insertWidget(0, self._result)
+            root.addLayout(footer)
 
         def _make_options(self) -> QWidget:
             """Собрать параметры в прокручиваемую область для малых экранов."""
             panel = QWidget(self)
+            panel.setObjectName("checkerOptions")
             layout = QVBoxLayout(panel)
-            form = QFormLayout()
+            layout.setContentsMargins(0, 0, 0, 0)
+            source = QGroupBox("Исходные данные", panel)
+            form = QFormLayout(source)
             form.addRow("Входной файл:", self._path_row("input_file"))
             form.addRow(
                 "Библиотека примитивов:", self._path_row("primitives_file")
             )
             form.addRow("Корневой блок:", self._text_fields["top"])
-            layout.addLayout(form)
+            layout.addWidget(source)
             group = QGroupBox("Проверки", panel)
             grid = QGridLayout(group)
             for index, checkbox in enumerate(self._checks.values()):
                 grid.addWidget(checkbox, index // 3, index % 3)
+            for index, checkbox in enumerate(self._flags.values()):
+                grid.addWidget(checkbox, 2 + index // 3, index % 3)
             layout.addWidget(group)
-            for checkbox in self._flags.values():
-                layout.addWidget(checkbox)
-            extra = QFormLayout()
+            report = QGroupBox("Отчёт", panel)
+            extra = QFormLayout(report)
             extra.addRow("Формат отчёта:", self._format)
             extra.addRow("Максимум ошибок:", self._max_errors)
             extra.addRow(
                 "Дополнительные аргументы:", self._text_fields["extra_args"]
             )
-            layout.addLayout(extra)
+            layout.addWidget(report)
             layout.addStretch()
             return panel
 

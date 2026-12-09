@@ -208,7 +208,10 @@ def test_zoom_and_fit_show_far_apart_elements(canvas):
     widget.show()
     controls = widget._zoom_controls
     buttons = controls.findChildren(QToolButton)
-    assert controls.geometry().bottom() < widget.viewport().geometry().top()
+    assert controls.parentWidget() is widget.viewport()
+    assert widget.viewport().rect().contains(controls.geometry())
+    assert all(not button.text() and not button.icon().isNull()
+               for button in buttons)
     for first, second in zip(buttons, buttons[1:]):
         assert first.geometry().right() < second.geometry().left()
     center = widget.viewport().rect().center()
@@ -222,7 +225,7 @@ def test_zoom_and_fit_show_far_apart_elements(canvas):
     widget.place_element("pin_in", "", QPointF(-3800, -400))
     widget.place_element("pin_out", "", QPointF(4600, 1800))
     fit = next(b for b in widget.findChildren(QToolButton)
-               if b.text() == "Вся схема")
+               if b.toolTip() == "Уместить всю схему")
     fit.click()
     pins = [i for i in widget.scene().items() if isinstance(i, ExternalPinItem)]
     assert len(pins) == 2
@@ -253,6 +256,31 @@ def test_external_pin_can_be_placed_freely_by_click(canvas, qtbot):
     tooltips = {item.toolTip() for item in widget.scene().items()
                 if isinstance(item, ExternalPinItem)}
     assert tooltips == {"Вход · a1", "Выход · a2"}
+
+
+@pytest.mark.parametrize(("kind", "name"), [("prim", "resistor"), ("sub", "aux")])
+def test_instance_pin_button_adds_pin_to_clicked_component(canvas, qtbot, kind, name):
+    """Кнопка ждёт щелчок по корпусу и добавляет пин на ближайший край."""
+    widget, _, panel = canvas
+    widget.set_undo_stack(UndoStack(widget))
+    widget.load_draft(raw(SCHEME), None)
+    widget.place_element(kind, name, QPointF(440, 240))
+    widget.resize(820, 600)
+    widget.show()
+    widget.centerOn(QPointF(480, 280))
+    panel.instancePinRequested.connect(widget.start_instance_pin_placement)
+    panel.instance_pin_button.click()
+    block = widget.draft.block("main")
+    instance = block.instances()[-1]
+    count = len(instance.pins())
+
+    for point in (QPointF(450, 390), QPointF(500, 247)):
+        qtbot.mouseClick(widget.viewport(), Qt.LeftButton,
+                         pos=widget.mapFromScene(point))
+
+    assert len(instance.pins()) == count + 1
+    pin = instance.pins()[-1]
+    assert widget.instance_pin_snapshot("main", instance.name, pin.name)["side"] == "top"
 
 
 def test_pan_mode_drags_view_without_editing_canvas(canvas, qtbot):

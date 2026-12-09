@@ -13,7 +13,7 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -67,12 +67,14 @@ from src.editor.file_manager import (
 )
 from src.editor.tool_palette import ToolPalette
 from src.editor.undo_stack import UndoStack
+from src.ui_theme import DARK_STYLE
 
 AUTOSAVE_DEFAULT = 30_000
 _APP_ICON = Path(__file__).resolve().parents[2] / "assets" / "logo.svg"
 
 
 class EditorMainWindow(QMainWindow):
+    quitRequested = Signal()
     """Окно редактора с документом, историей и автосохранением."""
 
     def __init__(self, settings: QSettings | None = None) -> None:
@@ -120,7 +122,9 @@ class EditorMainWindow(QMainWindow):
     # ---- построение ---------------------------------------------------
     def _build_ui(self) -> None:
         self.setWindowTitle("Нетлист — редактор")
+        self.setStyleSheet(DARK_STYLE)
         self.resize(1280, 820)
+        self.block_list.setObjectName("editorSidebar")
 
         self.diagnostics_label = QLabel("Диагностика")
         self.diagnostics_label.setStyleSheet("font-weight: 600;")
@@ -131,26 +135,31 @@ class EditorMainWindow(QMainWindow):
         )
 
         diagnostics = QWidget()
+        diagnostics.setObjectName("diagnosticsPanel")
         layout = QVBoxLayout(diagnostics)
         layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(2)
         layout.addWidget(self.diagnostics_label)
         layout.addWidget(self.diagnostics_list, 1)
 
-        top = QSplitter(Qt.Horizontal)
-        top.addWidget(self.block_list)
-        top.addWidget(self.canvas)
-        top.setStretchFactor(0, 0)
-        top.setStretchFactor(1, 1)
-        top.setSizes([360, 1040])
+        drawing = QWidget()
+        drawing_layout = QVBoxLayout(drawing)
+        drawing_layout.setContentsMargins(0, 0, 0, 0)
+        drawing_layout.setSpacing(4)
+        drawing_layout.addWidget(self.canvas, 1)
 
         splitter = QSplitter(Qt.Vertical)
-        splitter.addWidget(top)
+        splitter.addWidget(drawing)
         splitter.addWidget(diagnostics)
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 0)
         splitter.setSizes([650, 150])
-        self.setCentralWidget(splitter)
+        workspace = QSplitter(Qt.Horizontal)
+        workspace.addWidget(self.block_list)
+        workspace.addWidget(splitter)
+        workspace.setStretchFactor(1, 1)
+        workspace.setSizes([290, 990])
+        self.setCentralWidget(workspace)
 
         self.addToolBar(self.palette)
         self.statusBar().showMessage("Готово")
@@ -171,7 +180,7 @@ class EditorMainWindow(QMainWindow):
         file_menu.addSeparator()
         exit_action = QAction("Выход", self)
         exit_action.setShortcut(QKeySequence("Ctrl+Q"))
-        exit_action.triggered.connect(self.close)
+        exit_action.triggered.connect(self._exit_application)
         file_menu.addAction(exit_action)
 
         edit_menu = menu.addMenu("Правка")
@@ -269,6 +278,9 @@ class EditorMainWindow(QMainWindow):
         self.block_list.createPrimitiveRequested.connect(self._new_primitive)
         self.block_list.externalPinRequested.connect(
             self.canvas.start_external_pin_placement
+        )
+        self.block_list.instancePinRequested.connect(
+            self.canvas.start_instance_pin_placement
         )
         self.block_list.deleteRequested.connect(self._delete_block)
         self.block_list.copyRequested.connect(self._copy_block)
@@ -439,6 +451,7 @@ class EditorMainWindow(QMainWindow):
             Tool.SELECT: "Выделение",
             Tool.PLACE: "Размещение",
             Tool.WIRE: "Соединение",
+            Tool.PAN: "Перемещение",
         }.get(self.canvas._tool, "Выделение")
         text = f"Блок {self.canvas.current_block}"
         if selected:
@@ -675,9 +688,9 @@ class EditorMainWindow(QMainWindow):
             item = QListWidgetItem(diag.format())
             item.setData(Qt.UserRole, diag)
             item.setForeground(
-                QColor("#b42318")
+                QColor("#ff969d")
                 if diag.severity is Severity.ERROR
-                else QColor("#8a6116")
+                else QColor("#ffce79")
             )
             self.diagnostics_list.addItem(item)
 
@@ -937,19 +950,46 @@ class EditorMainWindow(QMainWindow):
         return True
 
     def _show_guide(self) -> None:
+        """Показывает основные действия в текущей версии редактора."""
         QMessageBox.information(
             self, "Руководство",
-            "Перетащите блок или примитив из списка слева на схему.\n"
-            "Инструмент «Соединение» соединяет пины цепью.\n"
-            "F5 — проверить нетлист, Ctrl+Z — отменить.",
+            "1. Начните со схемы main. Создавайте блоки и примитивы "
+            "кнопками слева. Для примитива укажите имя и пины через "
+            "пробел или запятую. Перетаскивайте блоки и примитивы на "
+            "холст, а блоки внутри списка — для смены порядка.\n\n"
+            "2. Нажмите кнопку входного или выходного внешнего пина "
+            "и щёлкните на холсте. Для команды «Пин элемента» щёлкните "
+            "по корпусу примитива или подсхемы. Esc отменяет размещение.\n\n"
+            "3. S — выделять и двигать объекты, P — размещать элементы, "
+            "N — соединять пины щелчками, M — перемещать поле мышью. "
+            "Щелчок по пустому месту при прокладке задаёт изгиб. "
+            "Esc отменяет незавершённый провод. Колесо и кнопки вверху "
+            "справа меняют масштаб. Лупа умещает всю схему.\n\n"
+            "4. F5 проверяет текущий черновик. Результаты появляются "
+            "в панели «Диагностика». Ctrl+Z отменяет действие, "
+            "Ctrl+Y повторяет, Ctrl+S сохраняет, Ctrl+O открывает файл.",
         )
 
     def _show_about(self) -> None:
+        """Объясняет назначение редактора и состав сохраняемых данных."""
         QMessageBox.about(
             self, "О программе",
-            "Нетлист — редактор иерархических нетлистов.\n"
-            "PySide6, формат .net и .sch.json.",
+            "Netlist Studio — приложение для создания и проверки "
+            "иерархических электрических и логических схем.\n\n"
+            "Редактор сохраняет блоки, элементы и соединения в файле "
+            ".net. Расположение объектов и история Undo/Redo хранятся "
+            "в локальных данных приложения. Автосохранение доступно "
+            "после открытия или первого сохранения файла.\n\n"
+            "Для отдельной проверки файла откройте «Чекер» "
+            "в стартовом окне приложения.",
         )
+
+    def _exit_application(self) -> None:
+        """Передаёт общий выход оболочке или закрывает отдельный редактор."""
+        if self.receivers("2quitRequested()"):
+            self.quitRequested.emit()
+        else:
+            self.close()
 
     def closeEvent(self, event) -> None:
         if not self._maybe_save():

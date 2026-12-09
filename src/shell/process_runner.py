@@ -1,15 +1,16 @@
 """Асинхронный запуск редактора и одного чекера через QProcess.
 
-Здесь нет разбора нетлиста и прямых вызовов кода редактора или проверок.
+Встроенный редактор открывается в общем цикле событий Qt.
 Аргументы передаются списком, без системной командной оболочки.
 Автор модуля по спецификации: К. Транович.
 """
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, Signal
 from PySide6.QtWidgets import QWidget
 
 from .settings import Settings
@@ -42,6 +43,9 @@ class ProcessRunner(QObject):
         super().__init__(parent)
         self._settings = settings
         self._dialog: CheckerDialog | None = None
+        self._editors = []
+        self._external_editors: list[QProcess] = []
+        self._owner: QWidget | None = None
         self._active = False
         self._cancelled = False
         self._io_failed = False
@@ -59,11 +63,11 @@ class ProcessRunner(QObject):
         self.checkerFinished.connect(self._show_checker_result)
 
     def run_editor(self, file: str | None = None) -> bool:
-        """Запустить независимый редактор с необязательным путём file.
+        """Открыть редактор с необязательным путём file.
 
-        True означает успешное создание процесса ОС, а не успешную загрузку
-        документа. False сопровождается failedToStart с причиной. Пустая
-        строка, как и None, означает запуск без документа.
+        True означает открытие окна или запуск настроенной внешней команды.
+        False сопровождается failedToStart. Пустая строка и None открывают
+        редактор без документа.
         """
         if file is not None and not isinstance(file, str):
             raise TypeError("Путь документа должен быть строкой или None.")
@@ -72,9 +76,19 @@ class ProcessRunner(QObject):
         try:
             command = self._settings.editor_command()
             args = command[1:] + ([file] if file else [])
-            # PySide6 возвращает пару (успех, pid), а не один bool.
-            # Сам редактор не становится дочерним управляемым QProcess.
-            started, _pid = QProcess.startDetached(command[0], args)
+            if command == [sys.executable, "-m", "src.editor"]:
+                return self._open_builtin_editor(file)
+            process = QProcess(self)
+            process.setProcessChannelMode(QProcess.ProcessChannelMode.ForwardedChannels)
+            process.start(command[0], args)
+            started = process.waitForStarted(1500)
+            if started:
+                self._external_editors.append(process)
+                process.finished.connect(
+                    lambda: self._forget_external_editor(process)
+                )
+            else:
+                process.deleteLater()
         except (OSError, TypeError, ValueError) as error:
             self.failedToStart.emit(f"Не удалось запустить редактор: {error}")
             return False
@@ -84,6 +98,39 @@ class ProcessRunner(QObject):
                 "Проверьте команду и права доступа."
             )
         return started
+
+    def set_window_owner(self, owner: QWidget) -> None:
+        """Направляет команду выхода встроенного редактора в оболочку."""
+        self._owner = owner
+
+    def _open_builtin_editor(self, file: str | None) -> bool:
+        """Открывает обычное окно редактора с общим циклом событий Qt."""
+        from src.editor.main_window import EditorMainWindow
+
+        editor = EditorMainWindow()
+        editor.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        if self._owner is not None:
+            editor.quitRequested.connect(self._owner.close)
+        editor.destroyed.connect(lambda: self._editors.remove(editor))
+        self._editors.append(editor)
+        editor.show()
+        if file:
+            editor.open_document(file)
+        return True
+
+    def _forget_external_editor(self, process: QProcess) -> None:
+        """Освобождает ресурсы завершившегося внешнего редактора."""
+        self._external_editors.remove(process)
+        process.deleteLater()
+
+    def close_editors(self) -> bool:
+        """Закрывает свои окна, уважая отказ пользователя от закрытия."""
+        if self._external_editors:
+            self.failedToStart.emit(
+                "Закройте окна внешнего редактора перед выходом."
+            )
+            return False
+        return all(editor.close() for editor in tuple(self._editors))
 
     def open_checker_dialog(self, parent: QWidget) -> None:
         """Открыть немодальный диалог или поднять уже существующий.

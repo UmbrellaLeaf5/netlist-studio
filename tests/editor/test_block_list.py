@@ -9,9 +9,10 @@
 """
 
 import json
+from unittest.mock import Mock
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtWidgets import QMenu
 
 from src.editor import block_list as block_list_module
@@ -108,43 +109,30 @@ def test_clicking_block_requests_navigation_to_that_block(blocks, qtbot):
     assert activation.args == ["amp"]
 
 
-def test_move_button_requests_destination_without_reordering_list(
-    blocks, qtbot
-):
-    """Кнопка «Вверх» передаёт целевую позицию, а список ждёт обновления
-    документа.
-    """
+@pytest.mark.parametrize(("source", "destination", "expected"), [
+    (1, 0, ["amp", 0]),
+    (0, 1, ["main", 1]),
+    (0, 0, None),
+])
+def test_internal_drop_requests_document_order(blocks, qtbot, source,
+                                               destination, expected):
+    """Перетаскивание передаёт конечный индекс и ждёт обновления документа."""
     blocks.set_blocks(["main", "amp"])
-    blocks.select("amp")
-
-    with qtbot.waitSignal(blocks.moveRequested) as request:
-        qtbot.mouseClick(blocks.up_button, Qt.LeftButton)
-
-    assert request.args == ["amp", 0]
-    assert blocks.blocks.item(0).text() == "main"
-
-
-def test_first_block_cannot_move_up(blocks, qtbot):
-    """У первого блока нет позиции выше, поэтому запроса на перемещение нет."""
-    blocks.set_blocks(["main", "amp"])
-    blocks.select("main")
-
-    with qtbot.assertNotEmitted(blocks.moveRequested):
-        blocks.up_button.click()
-
-
-def test_delete_requests_selected_block_without_removing_it(blocks, qtbot):
-    """Кнопка сообщает, какой блок удалить. Строка остаётся в панели до
-    обновления списка.
-    """
-    blocks.set_blocks(["main", "amp"])
-    blocks.select("amp")
-
-    with qtbot.waitSignal(blocks.deleteRequested) as request:
-        blocks.remove_button.click()
-
-    assert request.args == ["amp"]
-    assert blocks.blocks.count() == 2
+    listing = blocks.blocks
+    listing.setCurrentRow(source)
+    rect = listing.visualItemRect(listing.item(destination))
+    y = rect.top() if source >= destination else rect.bottom()
+    drop = Mock()
+    drop.source.return_value = listing
+    drop.position.return_value = QPointF(rect.center().x(), y)
+    if expected is None:
+        with qtbot.assertNotEmitted(blocks.moveRequested):
+            listing.dropEvent(drop)
+    else:
+        with qtbot.waitSignal(blocks.moveRequested) as request:
+            listing.dropEvent(drop)
+        assert request.args == expected
+    assert listing.item(0).text() == "main"
 
 
 @pytest.mark.parametrize(

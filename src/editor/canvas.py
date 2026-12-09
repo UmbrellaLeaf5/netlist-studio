@@ -17,10 +17,11 @@ from enum import Enum
 from heapq import heappop, heappush
 from typing import TYPE_CHECKING, Callable, Iterable
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
+    QIcon,
     QPainter,
     QPainterPath,
     QPainterPathStroker,
@@ -55,6 +56,7 @@ from src.editor.undo_stack import (
     UndoStack,
     register_command,
 )
+from src.ui_theme import ASSETS
 
 if TYPE_CHECKING:
     from src.editor.block_list import BlockList
@@ -951,11 +953,11 @@ class Canvas(QGraphicsView):
         self._scene.setSceneRect(QRectF(0.0, 0.0, 1200.0, 800.0))
         self.setCursor(Qt.ArrowCursor)
         self._zoom_controls = self._build_zoom_controls()
-        self.setViewportMargins(0, self._zoom_controls.height() + 12, 0, 0)
         self._position_zoom_controls()
 
         self._ensure_block_geometry(self._draft.block("main"))
         self._rebuild_scene(preserve_selection=False)
+        self._refresh_lists()
 
     # ---- базовые свойства -------------------------------------------
     @property
@@ -981,18 +983,28 @@ class Canvas(QGraphicsView):
             self._undo_stack.redo()
 
     def _build_zoom_controls(self) -> QWidget:
-        """Создаёт отдельную строку кнопок над масштабируемой сценой."""
-        controls = QWidget(self)
+        """Создаёт компактные кнопки поверх сетки, вне масштаба схемы."""
+        controls = QWidget(self.viewport())
+        controls.setStyleSheet("""
+            QToolButton {
+                background: #e8eaee; border: 1px solid #b9bec8;
+                border-radius: 6px;
+            }
+            QToolButton:hover { background: #d6dae2; }
+            QToolButton:pressed { background: #c4cad6; }
+        """)
         layout = QHBoxLayout(controls)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        for label, tip, action in (
-            ("+", "Приблизить", lambda: self._zoom(ZOOM_STEP)),
-            ("−", "Отдалить", lambda: self._zoom(1 / ZOOM_STEP)),
-            ("Вся схема", "Уместить всю схему", self.fit_scheme),
+        for icon, tip, action in (
+            ("plus.png", "Приблизить", lambda: self._zoom(ZOOM_STEP)),
+            ("minus.png", "Отдалить", lambda: self._zoom(1 / ZOOM_STEP)),
+            ("search.png", "Уместить всю схему", self.fit_scheme),
         ):
             button = QToolButton(controls)
-            button.setText(label)
+            button.setIcon(QIcon(str(ASSETS / icon)))
+            button.setIconSize(QSize(22, 22))
+            button.setFixedSize(34, 34)
             button.setToolTip(tip)
             button.setAccessibleName(tip)
             button.clicked.connect(action)
@@ -1007,11 +1019,11 @@ class Canvas(QGraphicsView):
             self._position_zoom_controls()
 
     def _position_zoom_controls(self) -> None:
-        """Выравнивает кнопки справа в зарезервированной полосе."""
+        """Выравнивает кнопки в правом верхнем углу полотна."""
         controls = self._zoom_controls
-        viewport = self.viewport().geometry()
-        x = max(viewport.left(), viewport.right() - controls.width() - 5)
-        controls.move(x, viewport.top() - controls.height() - 6)
+        x = max(0, self.viewport().width() - controls.width() - 10)
+        controls.move(x, 10)
+        controls.raise_()
 
     def wheelEvent(self, event) -> None:
         """Масштабирует область вокруг указателя колеса мыши."""
@@ -1372,6 +1384,11 @@ class Canvas(QGraphicsView):
         self._external_pin_side = side
         self.setCursor(Qt.CrossCursor)
         self.statusMessage.emit("Щёлкните на схеме, чтобы разместить пин")
+
+    def start_instance_pin_placement(self) -> None:
+        """Ожидает щелчок по компоненту, на который нужно добавить пин."""
+        self.start_external_pin_placement("instance")
+        self.statusMessage.emit("Щёлкните по элементу, чтобы добавить пин")
 
     def selected(self) -> list[ItemId]:
         return [self._item_ids[item] for item in self._scene.selectedItems()
@@ -2564,9 +2581,13 @@ class Canvas(QGraphicsView):
             event.accept()
             return
         if event.button() == Qt.LeftButton and self._external_pin_side:
-            kind = "pin_in" if self._external_pin_side == "left" else "pin_out"
-            self.place_element(kind, "", self.mapToScene(event.position().toPoint()))
-            self.set_tool(Tool.SELECT)
+            kind = {"left": "pin_in", "right": "pin_out", "instance": "ipin"}[
+                self._external_pin_side
+            ]
+            pos = self.mapToScene(point)
+            if kind != "ipin" or self._instance_at(pos) is not None:
+                self.place_element(kind, "", pos)
+                self.set_tool(Tool.SELECT)
             event.accept()
             return
         if event.button() == Qt.LeftButton and self._tool is Tool.WIRE:
@@ -2922,10 +2943,8 @@ class Canvas(QGraphicsView):
             ))
             return
         if kind == "ipin":
-            item = self.itemAt(self.mapFromScene(point))
-            while item is not None and not isinstance(item, InstanceItem):
-                item = item.parentItem()
-            if not isinstance(item, InstanceItem):
+            item = self._instance_at(pos)
+            if item is None:
                 return
             existing = {
                 pin.pin_name for pin in self._id_items.values()
@@ -2950,6 +2969,13 @@ class Canvas(QGraphicsView):
             self._undo_stack.push(AddInstancePinCommand(
                 self._current, item.instance_name, pin_name, side, offset
             ))
+
+    def _instance_at(self, point: QPointF) -> InstanceItem | None:
+        """Находит корпус или родительский корпус вывода под указателем."""
+        item = self.itemAt(self.mapFromScene(point))
+        while item is not None and not isinstance(item, InstanceItem):
+            item = item.parentItem()
+        return item
 
     def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasFormat(ELEMENT_MIME):

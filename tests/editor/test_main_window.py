@@ -247,6 +247,13 @@ def test_copy_paste_shortcuts_preserve_original_and_undo_the_paste(
     assert [inst.name for inst in block.instances()] == ["r1"]
 
 
+def test_initial_window_shows_main_in_block_list(window):
+    """Корневой блок виден и выбран ещё до первой правки документа."""
+    assert window.canvas.current_block == "main"
+    assert window.block_list.blocks.count() == 1
+    assert window.block_list.current() == "main"
+
+
 def test_new_document_resets_editor_and_turns_autosave_off(window, tmp_path):
     """Новый документ закрывает старый файл, сбрасывает историю и отключает
     автосохранение.

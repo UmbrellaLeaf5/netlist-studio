@@ -1,31 +1,33 @@
 """Главное окно оболочки и точка входа Qt-приложения.
 
-Окно знает только Settings и ProcessRunner. Оно не импортирует редактор,
-чекер, парсер или модель. Автор модуля по спецификации: К. Транович.
+Окно делегирует открытие редактора и запуск чекера ProcessRunner.
+Автор модуля по спецификации: К. Транович.
 """
 
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QTimer, Qt
+from PySide6.QtCore import QByteArray, QSize, QTimer, Qt
 from PySide6.QtGui import QCloseEvent, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
-    QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
+    QToolButton,
 )
 
+from src.ui_theme import ASSETS, DARK_STYLE
 from .process_runner import ProcessRunner
 from .settings import Settings
 
-_APP_ICON = Path(__file__).resolve().parents[2] / "assets" / "logo.svg"
+_APP_ICON = ASSETS / "logo.svg"
 
 
 class MainWindow(QMainWindow):
@@ -46,10 +48,11 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._settings = settings
         self._runner = runner
+        runner.set_window_owner(self)
         self._exit_requested = False
         self.setWindowTitle("Нетлист")
         self.setWindowIcon(QIcon(str(_APP_ICON)))
-        self.resize(340, 240)
+        self.resize(940, 620)
         self._build_ui()
         self._restore_geometry()
         runner.failedToStart.connect(self._show_launch_error)
@@ -60,11 +63,16 @@ class MainWindow(QMainWindow):
 
         При активной проверке сначала спрашиваем разрешение на остановку.
         Закрытие откладывается до сигнала завершения, поэтому QProcess
-        не уничтожается во время работы. Отдельный редактор не затрагивается.
+        не уничтожается во время работы. Редакторы сами проверяют правки.
         """
         if self._runner.is_checker_running():
             event.ignore()
             self._request_shutdown()
+            return
+        if not self._runner.close_editors():
+            self._exit_requested = False
+            self.setEnabled(True)
+            event.ignore()
             return
         # Закрытие дочернего диалога сохраняет и ещё не запущенную форму.
         for dialog in self.findChildren(QDialog):
@@ -77,25 +85,84 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
     def _build_ui(self) -> None:
-        """Создать предусмотренные интерфейсом три действия без ресурсов."""
+        """Собирает стартовый экран из логотипа и трёх карточек действий."""
         central = QWidget(self)
+        central.setObjectName("launcher")
+        self.setStyleSheet(DARK_STYLE + """
+            QWidget#launcher {
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+                    stop:0 #302666, stop:0.36 #171b2e, stop:0.8 #171b2e,
+                    stop:1 #29235b);
+            }
+            QLabel#launcherTitle { font-size: 40px; font-weight: 700; }
+            QLabel#launcherSubtitle { color: #b7bfdf; font-size: 19px; }
+            QToolButton {
+                background: #232942; color: #f0f1ff; border: 2px solid #444d70;
+                border-radius: 17px; font-size: 18px; font-weight: 600;
+            }
+            QToolButton:hover { background: #5146ba; border-color: #9c8cff; }
+            QLabel#cardTitle { color: #f0f1ff; font-size: 18px; font-weight: 600; }
+            QLabel#cardDescription { color: #b7bfdf; font-size: 13px; }
+        """)
         layout = QVBoxLayout(central)
-        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setContentsMargins(36, 24, 36, 24)
+        layout.setSpacing(12)
+        layout.addStretch()
+        logo = QLabel(central)
+        logo.setPixmap(self.windowIcon().pixmap(104, 104))
+        layout.addWidget(logo, alignment=Qt.AlignHCenter)
         heading = QLabel("Проект «Нетлист»", central)
+        heading.setObjectName("launcherTitle")
         heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(heading)
+        subtitle = QLabel("Редактор схем и проверка нетлистов", central)
+        subtitle.setObjectName("launcherSubtitle")
+        subtitle.setAlignment(Qt.AlignCenter)
+        layout.addWidget(subtitle)
+        layout.addSpacing(26)
+        cards = QHBoxLayout()
+        cards.setSpacing(15)
         actions = (
-            ("Редактор", "editor_button", lambda: self._runner.run_editor()),
-            ("Чекер…", "checker_button", self._open_checker),
-            ("Выход", "exit_button", self.close),
+            ("Редактор", "Создание и редактирование схем",
+             "editor", lambda: self._runner.run_editor()),
+            ("Чекер", "Проверка и анализ нетлистов",
+             "checker", self._open_checker),
+            ("Выход", "Завершение работы", "exit", self.close),
         )
-        for text, name, action in actions:
-            button = QPushButton(text, central)
-            button.setObjectName(name)
-            button.setMinimumHeight(36)
-            button.clicked.connect(action)
-            layout.addWidget(button)
+        for title, description, name, action in actions:
+            card = self._action_card(central, title, description, name)
+            card.clicked.connect(action)
+            cards.addWidget(card, 1)
+        layout.addLayout(cards)
+        layout.addStretch()
         self.setCentralWidget(central)
+
+    def _action_card(
+        self, parent: QWidget, title: str, description: str, name: str
+    ) -> QToolButton:
+        """Размещает иконку и две строки внутри одной кликабельной карточки."""
+        card = QToolButton(parent)
+        card.setObjectName(name + "_button")
+        card.setAccessibleName(title)
+        card.setAccessibleDescription(description)
+        card.setMinimumSize(158, 168)
+        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(12, 14, 12, 12)
+        layout.setSpacing(6)
+        icon = QLabel(card)
+        icon.setPixmap(QIcon(str(ASSETS / f"{name}.png")).pixmap(QSize(56, 56)))
+        heading = QLabel(title, card)
+        heading.setObjectName("cardTitle")
+        caption = QLabel(description, card)
+        caption.setObjectName("cardDescription")
+        caption.setWordWrap(True)
+        for label in (icon, heading, caption):
+            # Вся карточка реагирует на мышь, включая подпись и иконку.
+            label.setAttribute(Qt.WA_TransparentForMouseEvents)
+            label.setAlignment(Qt.AlignCenter)
+            layout.addWidget(label)
+        return card
 
     def _restore_geometry(self) -> None:
         """Пропустить повреждённую геометрию вместо отказа при старте."""
@@ -114,7 +181,7 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             "Завершить проверку?",
-            "Чекер ещё работает. Остановить его и закрыть оболочку?",
+            "Чекер ещё работает. Остановить проверку и выйти из приложения?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

@@ -14,7 +14,6 @@ import json
 from PySide6.QtCore import QMimeData, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -51,6 +50,51 @@ class _DragList(QListWidget):
             )
         return data
 
+    def supportedDropActions(self) -> Qt.DropAction:
+        """Разрешает перенос на холст и перестановку внутри списка."""
+        return Qt.CopyAction | Qt.MoveAction
+
+
+class _BlockDragList(_DragList):
+    """Запрашивает новый порядок, сохраняя перенос блока на холст."""
+
+    reorderRequested = Signal(str, int)
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__("sub", parent)
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        self.setDefaultDropAction(Qt.CopyAction)
+        self.setDropIndicatorShown(False)
+
+    def dragEnterEvent(self, event) -> None:
+        """Принимает перестановку только из этого списка."""
+        event.setAccepted(event.source() is self)
+
+    def dragMoveEvent(self, event) -> None:
+        """Показывает, что строку можно оставить в списке."""
+        event.setAccepted(event.source() is self)
+
+    def dropEvent(self, event) -> None:
+        """Передаёт новый индекс без самостоятельного изменения списка."""
+        if event.source() is not self or self.currentItem() is None:
+            event.ignore()
+            return
+        point = event.position().toPoint()
+        item = self.itemAt(point)
+        source = self.currentRow()
+        target = self.count() - 1
+        if item is not None:
+            target = self.row(item)
+            if point.y() > self.visualItemRect(item).center().y():
+                target += 1
+            if source < target:
+                target -= 1
+        if target != source:
+            self.reorderRequested.emit(self.currentItem().text(), target)
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+
+
 class BlockList(QWidget):
     """Левая панель: определения блоков и примитивы файла."""
 
@@ -58,6 +102,7 @@ class BlockList(QWidget):
     createRequested = Signal()
     createPrimitiveRequested = Signal()
     externalPinRequested = Signal(str)
+    instancePinRequested = Signal()
     deleteRequested = Signal(str)
     copyRequested = Signal(str)
     moveRequested = Signal(str, int)
@@ -80,24 +125,12 @@ class BlockList(QWidget):
         blocks_label.setStyleSheet("font-weight: 500;")
         layout.addWidget(blocks_label)
 
-        self.blocks = _DragList("sub", self)
+        self.blocks = _BlockDragList(self)
         self.blocks.setMinimumHeight(160)
         layout.addWidget(self.blocks, 1)
 
-        buttons = QHBoxLayout()
-        buttons.setSpacing(4)
-        self.add_button = QPushButton("+")
-        self.remove_button = QPushButton("−")
-        self.up_button = QPushButton("↑")
-        self.down_button = QPushButton("↓")
-        for button in (
-            self.add_button, self.remove_button,
-            self.up_button, self.down_button,
-        ):
-            button.setFixedWidth(42)
-            buttons.addWidget(button)
-        buttons.addStretch(1)
-        layout.addLayout(buttons)
+        self.add_button = QPushButton("Добавить новый блок")
+        layout.addWidget(self.add_button)
 
         primitives_label = QLabel("Примитивы")
         primitives_label.setStyleSheet("font-weight: 500;")
@@ -106,7 +139,7 @@ class BlockList(QWidget):
         self.primitives = _DragList("prim", self)
         self.primitives.setMinimumHeight(120)
         layout.addWidget(self.primitives, 1)
-        self.add_primitive_button = QPushButton("Новый примитив…", self)
+        self.add_primitive_button = QPushButton("Добавить новый примитив", self)
         self.add_primitive_button.clicked.connect(self.createPrimitiveRequested)
         layout.addWidget(self.add_primitive_button)
 
@@ -114,16 +147,9 @@ class BlockList(QWidget):
         elements_label.setStyleSheet("font-weight: 500;")
         layout.addWidget(elements_label)
 
-        self.elements = _DragList("element", self)
-        self.elements.setMaximumHeight(42)
-        for kind, text in (
-            ("ipin", "Пин элемента"),
-        ):
-            item = QListWidgetItem(text)
-            item.setData(Qt.UserRole, kind)
-            item.setData(Qt.UserRole + 1, text)
-            self.elements.addItem(item)
-        layout.addWidget(self.elements)
+        self.instance_pin_button = QPushButton("Пин элемента", self)
+        self.instance_pin_button.clicked.connect(self.instancePinRequested.emit)
+        layout.addWidget(self.instance_pin_button)
 
         for side, text in (("left", "Входной внешний пин"),
                            ("right", "Выходной внешний пин")):
@@ -135,7 +161,7 @@ class BlockList(QWidget):
             layout.addWidget(button)
 
         hint = QLabel(
-            "Перетащите элемент или выберите внешний пин и щёлкните на схеме"
+            "Перетащите блок или примитив. Чтобы добавить пин, нажмите кнопку."
         )
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #667085; font-size: 11px;")
@@ -147,9 +173,7 @@ class BlockList(QWidget):
             self._block_menu
         )
         self.add_button.clicked.connect(self.createRequested.emit)
-        self.remove_button.clicked.connect(self._delete_current)
-        self.up_button.clicked.connect(lambda: self._move(-1))
-        self.down_button.clicked.connect(lambda: self._move(1))
+        self.blocks.reorderRequested.connect(self.moveRequested)
 
     # ---- данные ------------------------------------------------------
     def set_blocks(self, names: list[str]) -> None:
@@ -184,20 +208,6 @@ class BlockList(QWidget):
     # ---- обработчики -------------------------------------------------
     def _on_block_clicked(self, item: QListWidgetItem) -> None:
         self.blockActivated.emit(item.text())
-
-    def _delete_current(self) -> None:
-        name = self.current()
-        if name is not None:
-            self.deleteRequested.emit(name)
-
-    def _move(self, delta: int) -> None:
-        name = self.current()
-        if name is None:
-            return
-        row = self.blocks.currentRow()
-        target = max(0, min(self.blocks.count() - 1, row + delta))
-        if target != row:
-            self.moveRequested.emit(name, target)
 
     def _block_menu(self, position) -> None:
         item = self.blocks.itemAt(position)

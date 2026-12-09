@@ -1407,9 +1407,10 @@ class ProcessRunner(QObject):
     def kill_checker(self) -> None
 ```
 
-- `run_editor(file)` запускает `editor_command() + ([file] if file else [])` через
-  `QProcess.startDetached`, так что редактор живёт независимо от оболочки. Возвращает успех,
-  при ошибке испускает `failedToStart`.
+- `run_editor(file)` открывает встроенный редактор в общем приложении. Выход из оболочки
+  закрывает его окна через обычный запрос о сохранении. Настроенный внешний редактор
+  запускается через `QProcess` и закрывается пользователем перед выходом из оболочки.
+  При ошибке запуска испускается `failedToStart`.
 - `open_checker_dialog(parent)` создаёт (или поднимает уже открытый) немодальный `CheckerDialog`
   и соединяет его `runRequested` с `run_checker`, а `checkerOutput` и `checkerFinished` — с
   выводом диалога.
